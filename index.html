@@ -1,0 +1,446 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>F1 Lap Eßxplorer</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Titillium+Web:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: pit-wall engineer, terse and exact
+   IDEA: the timing screen on the pit wall, purple for the fastest lap
+   PICTURE: the lap chart, large, with a trend line over each long run
+   COLOUR and TYPE: carbon or white ground, team colours, timing purple; Titillium Web
+   LAYOUT: question title and three key figures, controls, chart, stint table, data loader */
+:root{color-scheme:light dark;--bg:light-dark(#f3f3f5,#0e0f12);--panel:light-dark(#ffffff,#17181d);--ink:light-dark(#121318,#f2f2f4);--muted:light-dark(#575963,#a0a2ac);--line:light-dark(#d9dae0,#2b2d34);--grid:light-dark(#e6e7eb,#24262c);--acc:light-dark(#8a14d6,#c06bff);--blue:#2f7de1}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Titillium Web",system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(18px,3vw,36px) max(4vw,16px);max-width:1240px;margin:0 auto}
+h1{font-size:clamp(30px,4.2vw,46px);line-height:1.05;margin:0 0 8px;text-wrap:balance;font-weight:700}
+h2{font-size:24px;line-height:1.1;margin:0 0 8px;font-weight:700}
+.sub{color:var(--muted);margin:0;max-width:72ch}
+button{font:inherit;font-size:14px;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:0 12px;min-height:36px;cursor:pointer}
+button:hover{border-color:var(--muted)}
+button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.scroll{overflow-x:auto}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;margin-top:18px}
+.kpi{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px 16px}
+.kpi .l{font-size:14px;color:var(--muted)}
+.kpi .v{font-size:clamp(24px,3vw,30px);font-weight:700;font-variant-numeric:tabular-nums;line-height:1.15;white-space:nowrap}
+.kpi .d{font-size:14px;color:var(--muted)}
+.top{list-style:none;margin:8px 0 0;padding:0}
+.top li{display:grid;grid-template-columns:1.1em minmax(0,4.6em) auto minmax(0,1fr);align-items:baseline;gap:8px;padding:2px 0;font-variant-numeric:tabular-nums}
+.top .n{color:var(--muted);font-size:14px}
+.top .t{font-weight:700;font-size:18px;white-space:nowrap}
+.top li:first-child .t{font-size:24px}
+.top.p li:first-child .t{color:var(--acc)}
+.top .g{color:var(--muted);font-size:14px;white-space:nowrap;text-align:right}
+.top .e{display:block;color:var(--muted);font-size:14px}
+</style>
+<header class="band">
+  <h1>Who held their pace on the long runs?</h1>
+  <p class="sub" id="sess">Loading…</p>
+  <div class="kpis">
+    <div class="kpi"><div class="l">Fastest laps</div><ol class="top p" id="k1"></ol></div>
+    <div class="kpi"><div class="l">Best race pace · long-run trend average</div><ol class="top" id="k2"></ol></div>
+    <div class="kpi"><div class="l">Least tyre wear · trend drop-off per lap</div><ol class="top" id="k3"></ol></div>
+  </div>
+</header>
+
+<style>
+.ctl{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;font-size:14px;color:var(--muted);margin:0 0 12px}
+.ctl .push{margin-left:auto}
+.dual{position:relative;height:36px;flex:1;min-width:200px}
+.dual .tr{position:absolute;left:10px;right:10px;top:16px;height:4px;border-radius:2px;background:var(--line)}
+.dual .fl{position:absolute;top:16px;height:4px;border-radius:2px;background:var(--acc)}
+.dual input{position:absolute;left:0;top:0;width:100%;height:36px;margin:0;pointer-events:none;background:transparent;-webkit-appearance:none;appearance:none}
+.dual input::-webkit-slider-runnable-track{background:transparent;height:4px;border:none}
+.dual input::-moz-range-track{background:transparent;border:none}
+.dual input::-webkit-slider-thumb{-webkit-appearance:none;pointer-events:auto;width:20px;height:20px;border-radius:50%;background:var(--panel);border:2px solid var(--acc);margin-top:-8px;cursor:grab}
+.dual input::-moz-range-thumb{pointer-events:auto;width:18px;height:18px;border-radius:50%;background:var(--panel);border:2px solid var(--acc);cursor:grab}
+.val{font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums;white-space:nowrap;min-width:130px}
+.seg{display:inline-flex;flex-wrap:wrap}.seg button{border-radius:0;margin-left:-1px}.seg button:first-child{border-radius:6px 0 0 6px;margin-left:0}.seg button:last-child{border-radius:0 6px 6px 0}
+.seg button.on .dot{border-color:var(--bg)}
+.num{width:76px;font:inherit;font-size:16px;min-height:36px;padding:0 8px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--ink)}
+.chip{display:inline-flex;align-items:center;gap:6px;font-size:13px;padding:0 10px;min-height:32px}
+.chip.off{opacity:.35}
+.sw{display:inline-block;width:16px;height:0;border-top:3px solid}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;vertical-align:-1px;margin-right:4px;border:1px solid #888}
+.fig{position:relative;height:clamp(380px,58vh,560px);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px}
+</style>
+<style>
+.live{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin:0 0 16px;font-size:14px;color:var(--muted)}
+.live select{font:inherit;font-size:16px;min-height:36px;padding:0 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);max-width:100%}
+.live .stat{flex:1 1 220px}
+.live .err{color:light-dark(#b3261e,#ff8a80)}
+</style>
+<section class="band" style="padding-top:0">
+  <div class="live" id="live">
+    <b style="color:var(--ink)">Data</b>
+    <span id="lapp" style="display:contents">
+      <select id="sessSel" aria-label="Session"></select>
+      <button id="refresh">Refresh</button>
+      <button id="auto" aria-pressed="false">Auto-refresh off</button>
+    </span>
+    <span class="stat" id="lstat">Connecting…</span>
+  </div>
+  <div class="ctl">
+    <span>Show laps between</span>
+    <div class="dual"><div class="tr"></div><div class="fl" id="fl"></div>
+      <input type="range" id="lo" min="0" max="15" step="0.1" value="3" aria-label="Lower bound, percent off personal best">
+      <input type="range" id="hi" min="0" max="15" step="0.1" value="8" aria-label="Upper bound, percent off personal best">
+    </div>
+    <span class="val" id="out"></span>
+  </div>
+  <p id="cnt" style="margin:-6px 0 12px;font-size:13px;color:var(--muted)"></p>
+  <div class="ctl">
+    <span>Presets</span>
+    <button data-p="0,2">Quali sims</button><button data-p="3,8">Long runs</button><button data-p="0,8">Both / race</button><button data-p="0,15">Wide</button>
+    <span class="push">Y-axis</span>
+    <span class="seg"><button id="yT" class="on">Lap time</button><button id="yP">% off best</button></span>
+  </div>
+  <div class="ctl">
+    <button id="tr" class="on" aria-pressed="true">Trend lines on</button><button id="dots" class="on" aria-pressed="true">Dots on</button><button id="lines" class="on" aria-pressed="true">Lap lines on</button>
+    <label for="fuel">Fuel correction</label><input id="fuel" class="num" type="number" min="0" max="0.2" step="0.01" value="0"><span>s per lap</span>
+  </div>
+  <div class="ctl">
+    <span>Tyres</span>
+    <span class="seg" id="tyres"><button class="on" data-t="S" aria-pressed="true"><span class="dot" style="background:#ec4647"></span>Soft</button><button class="on" data-t="M" aria-pressed="true"><span class="dot" style="background:#f2c200"></span>Medium</button><button class="on" data-t="H" aria-pressed="true"><span class="dot" style="background:#fff"></span>Hard</button></span>
+    <span class="push">Teams</span>
+    <span class="seg" id="groups"><button data-g="all" class="on">All</button><button data-g="top">Top four</button><button data-g="mid">Midfield</button><button data-g="back">Back</button><button data-g="none">None</button></span>
+  </div>
+  <div class="ctl" id="chips"></div>
+  <div class="ctl" style="font-size:13px">
+    <span><span class="dot" style="background:#ec4647"></span>Soft</span>
+    <span><span class="dot" style="background:#f2c200"></span>Medium</span>
+    <span><span class="dot" style="background:#fff"></span>Hard</span>
+    <span>Dashed = team's second driver. Thick faded line = trend through that driver's long run. % is from each driver's own best lap.</span>
+  </div>
+  <div class="fig"><canvas id="c" role="img" aria-label="Lap time by lap number for each driver, with long-run trend lines"></canvas></div>
+</section>
+
+<style>
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;background:var(--panel);border:1px solid var(--line);border-radius:8px}
+th,td{padding:8px 12px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+th{font-size:13px;font-weight:600;color:var(--muted)}
+td.n,th.n{text-align:right}
+tr:last-child td{border-bottom:0}
+.bar{display:inline-block;height:8px;border-radius:2px;background:var(--acc);vertical-align:1px;margin-left:8px}
+</style>
+<section class="band">
+  <h2>Long-run trends</h2>
+  <p class="sub" style="margin-bottom:12px">For each driver, the longest run of laps on one tyre that falls inside the band above (four laps or more; one skipped lap is allowed). The drop-off is the slope of a straight line through those laps: how much slower each lap got. Cars get lighter as they burn fuel, so the raw slope understates tyre wear; enter a fuel correction to add it back. Averages on different tyres aren't directly comparable.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>Driver</th><th>Tyre</th><th>Laps</th><th class="n">Count</th><th class="n">Average</th><th class="n">Drop-off per lap</th><th class="n">% per lap</th></tr></thead>
+    <tbody id="tb"></tbody>
+  </table></div>
+</section>
+
+<style>
+details{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px 16px}
+summary{cursor:pointer;font-weight:600;font-size:18px}
+textarea,.txt{width:100%;font:14px/1.4 ui-monospace,Menlo,monospace;padding:10px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink)}
+.txt{font:16px "Titillium Web",system-ui,sans-serif;min-height:40px;margin:8px 0}
+#msg{font-size:14px;min-height:1.5em;margin:8px 0 0}
+</style>
+<section class="band">
+  <details>
+    <summary>Load another session</summary>
+    <p class="sub">Paste one lap per line as <code>lap,driver,compound,time</code>, for example <code>19,NOR,S,1:29.353</code>. Compound is S, M, H, I or W. Time can be 1:29.353 or 89.353. Lines without a time are skipped. Commas, tabs or semicolons all work.</p>
+    <input id="sname" class="txt" placeholder="Session name, such as Abu Dhabi FP2" aria-label="Session name">
+    <textarea id="csv" rows="8" aria-label="Lap data" placeholder="lap,driver,compound,time"></textarea>
+    <div class="ctl" style="margin-top:8px"><button id="load">Load data</button><button id="copy">Copy current data</button><button id="reset">Back to the original session</button></div>
+    <p id="msg" role="status"></p>
+  </details>
+  <p class="sub" style="font-size:13px;margin-top:14px">The sample session (shown when the local server isn't running) is 2026 Abu Dhabi FP2. Sessions come from <a href="https://openf1.org" style="color:inherit">OpenF1</a>, a free, unofficial community API; its free tier publishes a session's data after it ends. Out-laps from the pit exit have no lap time.</p>
+</section>
+
+<span id="probe" style="position:absolute;width:0;height:0;overflow:hidden"></span>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+<script>
+{
+const TEAM={NOR:["#FF8000",0],VER:["#3671C6",0],RUS:["#00a888",0],LEC:["#E8002D",0],ANT:["#00a888",1],HAD:["#3671C6",1],PIA:["#FF8000",1],HAM:["#E8002D",1],GAS:["#0093CC",0],HUL:["#8c1d40",0],BOR:["#8c1d40",1],COL:["#0093CC",1],BEA:["#8a8a8a",0],LAW:["#6692FF",0],LIN:["#6692FF",1],CAM:["#8a8a8a",1],OCO:["#8a8a8a",1],SAI:["#1868DB",0],ALO:["#229971",0],ALB:["#1868DB",1],BOT:["#a07c4f",0],PER:["#a07c4f",1],STR:["#229971",1]};
+const GRP={top:"NOR PIA VER HAD RUS ANT LEC HAM",mid:"LAW LIN GAS COL BEA CAM OCO HUL BOR",back:"SAI ALB ALO STR BOT PER"};
+const ORDER="NOR VER RUS LEC ANT HAD PIA HAM GAS HUL BOR COL BEA LAW LIN CAM SAI ALO ALB BOT PER STR".split(" ");
+const SAMPLE=`M1:26.603 M1:26.073 M1:27.557 M1:27.119 M1:26.766 M1:27.396 H1:26.566 M1:59.812 H1:27.623 H1:27.301 M1:27.016 H1:27.861 M1:27.930 M1:27.666 M1:27.754 M1:29.726 S1:27.202 M1:28.912 S1:27.421 M1:29.901 M1:29.180 M1:29.553
+M2:28.191 M2:29.460 M2:28.006 M2:18.776 M2:12.289 M2:26.505 H2:19.240 M1:27.703 H2:26.157 H2:21.070 M2:26.117 H2:32.085 M2:39.488 M2:10.981 M1:58.822 M1:59.377 S2:40.705 M2:08.283 S2:15.482 M2:22.233 M2:25.133 M2:21.981
+M1:26.441 M1:26.095 M2:12.307 M2:24.297 M3:01.759 M1:26.753 H1:26.064 M1:52.989 H1:27.759 H1:38.674 M1:27.333 H1:27.714 M2:16.286 M1:53.398 M1:27.449 M2:14.192 S1:27.346 M1:28.478 S1:55.852 M1:29.401 M1:58.248 M1:34.989
+M2:17.502 M2:15.410 M1:26.560 M1:27.324 M1:26.388 M2:06.941 H2:15.833 M8:33.709 H2:45.792 H1:42.551 M2:16.880 H2:49.014 M1:27.502 M1:27.437 M2:10.358 M1:28.250 S1:56.226 M2:21.439 S1:56.823 M2:06.223 M1:28.596 M2:52.335
+M1:26.294 M1:26.187 M2:29.743 M2:12.476 M2:26.748 M2:18.437 H1:49.278 M1:27.385 H1:27.551 H1:27.495 M1:43.950 H1:51.558 M2:33.750 M2:12.477 M1:27.088 M2:02.846 S7:18.516 M1:54.729 S1:47.408 M2:32.217 M2:07.041 M1:29.197
+M1:46.276 M1:46.841 M2:04.442 M1:43.841 M2:39.807 M1:26.493 H1:26.339 M1:45.876 H2:20.776 H2:20.080 M1:30.180 H1:27.343 M2:20.816 M2:03.467 M1:45.216 M2:40.878 S1:27.054 M2:20.575 S1:38.273 M1:30.183 M2:25.116 M2:22.517
+- - M1:45.749 M1:27.105 M1:26.420 M1:49.122 H1:56.728 S6:04.171 H1:27.086 H1:27.102 M2:08.527 H2:40.157 M1:27.421 M1:27.481 - M1:27.936 S2:15.314 M1:28.437 - M2:01.716 M1:35.254 M1:29.083
+S1:25.178 S1:25.319 M1:26.464 M1:56.276 M1:46.254 S8:36.781 - S1:26.129 H2:31.436 H1:41.150 - H1:27.332 M1:49.912 M1:56.022 - M1:48.278 S1:54.322 M2:08.393 S1:27.314 M1:28.804 - M2:15.454
+S1:49.859 S1:58.497 M1:39.107 M7:39.118 S8:37.404 S1:26.014 S1:25.369 S2:54.449 H1:27.149 - S1:26.480 H1:59.470 S8:27.480 S8:27.000 - - S1:30.701 M1:28.195 S2:02.992 M1:49.109 S1:27.830 M1:28.898
+S7:09.785 S7:02.400 S7:00.543 S1:25.854 S2:01.236 S2:25.342 S2:11.903 S2:00.504 H1:50.715 S1:26.384 S2:23.710 S6:35.438 S1:26.479 S1:26.677 - S1:27.199 S7:13.021 M1:41.866 S1:58.248 M7:54.252 S2:23.498 M1:56.232
+S1:30.330 S1:29.444 S1:25.831 S2:17.187 S2:06.692 S2:13.576 S1:53.876 S1:26.559 S5:11.456 S2:01.978 S1:56.210 S1:55.177 S2:28.098 S2:05.504 - S1:58.157 S1:30.569 - S1:49.665 S1:27.730 S1:58.878 M1:28.845
+S1:29.859 S1:29.294 S2:27.192 S2:14.265 S1:25.990 S1:43.825 S1:26.055 S1:39.821 S1:55.084 S1:50.004 S1:26.953 S1:57.703 S2:38.328 S2:00.413 - S2:46.485 S1:30.332 S1:27.310 S1:27.328 S2:25.704 S1:34.547 M1:52.387
+S1:29.728 S1:29.436 S2:17.988 S1:43.857 S1:54.056 S1:29.503 S1:49.740 S8:00.732 S1:26.254 S1:33.363 S1:53.544 S1:26.647 S1:26.781 S1:45.480 - S1:27.428 S1:30.439 S2:19.413 S1:41.332 S1:58.218 S6:20.393 S7:41.657
+S1:29.502 S1:29.416 S1:25.770 S1:26.087 M6:46.290 M7:54.361 H5:36.951 S1:30.773 S2:23.093 S6:45.152 M6:21.035 S2:47.412 S1:46.431 S1:26.802 - S1:43.274 S1:30.863 S1:27.797 S7:35.431 S1:27.984 S1:31.482 S1:51.908
+S1:29.510 S1:29.280 S1:55.715 S1:46.796 M1:30.013 M1:30.979 H1:29.311 S1:30.384 S2:07.858 S1:31.253 M1:30.832 S2:12.449 M6:19.214 S1:45.489 - S7:03.196 S1:33.289 S2:04.685 S1:31.294 S2:00.938 S1:31.393 S1:28.079
+S1:30.628 S1:29.438 S6:25.327 M6:36.069 M1:29.667 M1:30.450 H1:29.960 S1:30.155 S1:30.031 S1:30.751 M1:30.588 S1:26.480 M1:32.089 S6:23.504 - S1:32.020 S1:59.471 S7:17.259 S1:31.440 S6:05.913 S1:31.528 S2:09.313
+S1:29.759 S1:29.427 S1:29.917 M1:30.505 M1:29.718 M1:30.361 H1:29.330 S1:30.146 H6:04.894 S1:30.482 M1:30.743 S1:47.264 M1:31.723 S1:30.734 - S1:31.513 S1:30.606 S1:30.958 S1:31.623 S1:32.369 S1:31.648 S1:27.983
+S1:29.353 S1:29.608 S1:29.756 M1:30.301 M1:29.887 M1:30.291 H1:29.600 S1:30.440 H1:30.442 S1:30.184 M1:30.477 S7:06.021 M1:31.643 S1:30.574 - S1:31.479 S1:30.628 S1:31.756 S1:31.233 S1:32.206 S1:32.008 S2:20.723
+S1:29.384 S1:29.600 S1:29.832 M1:31.478 M1:36.947 M1:30.353 H1:29.550 S1:30.974 H1:30.618 S1:30.266 M1:30.668 S1:30.732 M1:31.550 S1:30.685 - S1:30.990 S1:30.653 S1:31.643 S1:31.161 S1:32.820 S1:31.630 S2:11.320
+S1:29.439 S1:29.458 S1:29.987 M1:30.775 M1:30.631 M1:30.670 H1:30.219 S1:30.902 H1:30.330 S1:32.486 M1:30.998 S1:30.096 M1:31.324 S1:30.663 - S1:31.467 S1:30.611 S1:32.525 S1:31.666 S1:31.688 S1:32.104 S1:47.610
+S1:29.761 S1:29.686 S1:31.169 M1:32.771 M1:30.442 M1:32.630 H1:29.994 S1:31.269 H1:30.613 S1:30.485 M1:32.440 S1:29.960 M1:31.331 S1:30.992 - S1:31.360 S1:31.189 S1:31.804 S1:31.679 S1:31.758 S1:32.375 S1:45.945
+S1:29.830 S1:30.035 S1:30.945 M1:30.683 M1:30.469 S1:50.790 H1:30.230 S1:31.161 H1:30.863 S1:30.699 M1:31.319 S1:30.670 M1:31.661 S1:31.118 - S1:31.893 S1:31.338 S1:31.971 S1:31.752 S1:31.556 S1:33.092 S2:14.667
+S1:29.991 S1:31.897 S1:30.030 M1:31.055 M1:30.560 S1:29.170 H1:30.787 S1:31.063 H1:30.808 S1:30.717 M1:31.675 S1:30.362 M1:32.185 S1:31.328 - S1:32.562 S1:31.783 S1:33.120 S1:34.234 S1:32.916 S1:33.255 S1:32.491
+S1:30.161 M1:52.052 S1:30.641 S1:34.891 M1:30.487 S1:28.950 H1:41.358 S1:30.765 H1:31.057 S1:32.901 M1:31.807 S1:30.565 M1:34.245 S1:31.396 - S1:32.146 S1:30.985 S1:32.931 S1:51.838 S1:32.343 S1:33.035 S2:08.362
+S1:32.063 M1:29.692 S1:29.811 S1:56.331 M1:31.204 S1:29.271 S2:12.088 S2:14.312 H1:31.425 H1:51.095 M1:33.733 S1:30.539 S1:53.792 S1:34.537 - S1:31.940 S1:33.578 S1:44.391 S1:39.788 S1:32.734 S1:33.085 S3:17.887
+M1:54.505 M1:29.458 S1:30.554 S1:29.454 M1:30.912 S1:29.210 S1:28.804 S2:28.027 H1:31.760 H1:30.216 S1:52.027 S1:30.899 S1:30.557 - - S1:32.352 S1:51.746 S2:01.167 S2:16.876 S1:32.367 S1:32.679 -
+M2:00.689 M1:57.788 S1:30.222 S1:30.178 M2:32.776 S2:06.728 S1:28.865 S1:58.885 H1:32.583 H1:30.559 S2:14.746 S1:35.445 S1:30.530 - - S2:17.118 S2:03.908 S1:58.277 S2:09.499 S1:32.540 S1:58.808 -
+M2:16.044 M2:22.668 S2:37.451 S2:21.634 M2:40.371 S2:19.253 S2:11.977 - H1:32.225 H1:30.381 S2:20.695 S3:01.417 S1:58.137 - - S2:27.427 S2:08.046 - - S1:32.224 S2:21.522 -
+M2:12.522 M2:03.213 S2:59.096 S2:31.501 - S2:24.009 S2:33.279 - H1:31.910 H2:39.685 S2:21.983 S1:45.137 S2:21.370 - - S2:08.293 S2:05.013 - - S2:03.497 S2:17.346 -
+- - S2:26.829 S2:24.712 - - S2:09.802 - H2:14.979 H1:49.987 - S2:26.980 S2:19.345 - - - - - - S2:34.693 - -
+- - - - - - - - H2:22.234 H2:23.587 - - - - - - - - - S2:12.491 - -
+- - - - - - - - H2:06.700 - - - - - - - - - - - - -`;
+const SAMPLE_NAME="Sample session: 2026 Abu Dhabi Grand Prix, Practice 2. Laps 2–33, 22 drivers.";
+const CC={S:"#ec4647",M:"#f2c200",H:"#ffffff",I:"#2fb24c",W:"#2f7de1",U:"#888888"},CN={S:"Soft",M:"Medium",H:"Hard",I:"Inter",W:"Wet",U:"Unknown"};
+const SPARE=["#7F77DD","#D4537E","#1D9E75","#BA7517","#888780"];
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const parseT=s=>{s=String(s||"").trim();if(!s||s==="-"||s==="—")return null;let v;if(s.includes(":")){const[m,r]=s.split(":");v=+m*60+ +r}else v=+s;return isFinite(v)&&v>0?v:null};
+const fmt=v=>{const m=Math.floor(v/60);return m+":"+(v-m*60).toFixed(3).padStart(6,"0")};
+const sgn=(v,d)=>(v<0?"−":"+")+Math.abs(v).toFixed(d);
+
+function sampleRecs(){
+  const recs=[];
+  SAMPLE.trim().split("\n").forEach((line,i)=>line.trim().split(/\s+/).forEach((tok,j)=>{
+    if(tok==="-")return;const t=parseT(tok.slice(1));if(t)recs.push({lap:i+2,d:ORDER[j],c:tok[0],t});
+  }));
+  return recs;
+}
+function build(recs){
+  const ds=[];recs.forEach(r=>{if(!ds.includes(r.d))ds.push(r.d)});
+  const rank=d=>{const i=ORDER.indexOf(d);return i<0?99:i};
+  ds.sort((a,b)=>rank(a)-rank(b));
+  const l0=Math.min(...recs.map(r=>r.lap)),l1=Math.max(...recs.map(r=>r.lap));
+  const laps=[];for(let l=l0;l<=l1;l++)laps.push(l);
+  const raw=ds.map(()=>laps.map(()=>null)),cmp=ds.map(()=>laps.map(()=>"M"));
+  recs.forEach(r=>{const j=ds.indexOf(r.d),k=r.lap-l0;raw[j][k]=r.t;cmp[j][k]=r.c});
+  const pb=raw.map(a=>Math.min(...a.filter(v=>v!==null)));
+  const pct=raw.map((a,j)=>a.map(v=>v===null?null:(v/pb[j]-1)*100));
+  const col=ds.map((d,i)=>TEAM[d]||[SPARE[i%SPARE.length],0]);
+  return{ds,laps,raw,cmp,pb,pct,col,recs};
+}
+
+let S,ch=null,on=[],lo=3,hi=8,yMode="t",trend=true,fuel=0,dots=true,lines=true;
+const tyres=new Set(["S","M","H","I","W","U"]);
+const vis=(j,k)=>{const p=S.pct[j][k];return p!==null&&p>=lo-1e-9&&p<=hi+1e-9&&tyres.has(S.cmp[j][k])};
+const markGroup=g=>document.querySelectorAll("#groups button").forEach(b=>b.classList.toggle("on",b.dataset.g===g));
+function stint(j){
+  const groups=[];let g=null;
+  S.laps.forEach((l,k)=>{
+    if(!vis(j,k))return;const c=S.cmp[j][k];
+    if(g&&c===g.c&&l-g.last<=2){g.k.push(k);g.last=l}else{g={c,k:[k],last:l};groups.push(g)}
+  });
+  let best=null;groups.forEach(x=>{if(x.k.length>=4&&(!best||x.k.length>best.k.length))best=x});
+  if(!best)return null;
+  const xs=best.k.map(k=>S.laps[k]),ys=best.k.map(k=>S.raw[j][k]),n=xs.length;
+  const mx=xs.reduce((a,b)=>a+b,0)/n,my=ys.reduce((a,b)=>a+b,0)/n;
+  let sxy=0,sxx=0;xs.forEach((x,i)=>{sxy+=(x-mx)*(ys[i]-my);sxx+=(x-mx)*(x-mx)});
+  const b=sxx?sxy/sxx:0;
+  return{c:best.c,k:best.k,x0:xs[0],x1:xs[n-1],n,avg:my,b,a:my-b*mx,drop:b+fuel};
+}
+
+function chrome(){
+  const p=$("probe");p.style.color="var(--muted)";const m=getComputedStyle(p).color;
+  p.style.color="var(--grid)";const g=getComputedStyle(p).color;return{m,g};
+}
+function mkChart(){
+  if(ch)ch.destroy();
+  const {m,g}=chrome();
+  const sets=[];
+  S.ds.forEach((d,j)=>{
+    const [c,second]=S.col[j];
+    sets.push({label:d,data:[],borderColor:c,borderWidth:2,borderDash:second?[6,4]:[],tension:0,spanGaps:false,
+      pointBackgroundColor:c,pointBorderColor:S.cmp[j].map(x=>CC[x]||"#888"),pointBorderWidth:3,pointRadius:6,pointHoverRadius:8,pointHoverBorderWidth:3});
+    sets.push({label:d+" trend",isTrend:true,data:[],borderColor:c+"80",borderWidth:7,borderCapStyle:"round",pointRadius:0,pointHoverRadius:0,spanGaps:true,tension:0});
+  });
+  ch=new Chart($("c"),{type:"line",data:{labels:S.laps,datasets:sets},
+    options:{responsive:true,maintainAspectRatio:false,animation:false,interaction:{mode:"nearest",intersect:false},
+      plugins:{legend:{display:false},tooltip:{filter:i=>!i.dataset.isTrend,callbacks:{title:i=>"Lap "+i[0].label,
+        label:i=>{const j=i.datasetIndex/2,k=i.dataIndex;return S.ds[j]+"  "+fmt(S.raw[j][k])+"  +"+S.pct[j][k].toFixed(2)+"%  "+(CN[S.cmp[j][k]]||"")}}}},
+      scales:{x:{title:{display:true,text:"Lap",color:m},grid:{display:false},ticks:{color:m}},
+        y:{grid:{color:g},ticks:{color:m,callback:v=>yMode==="t"?(Math.floor(v/60)+":"+(v-Math.floor(v/60)*60).toFixed(1).padStart(4,"0")):"+"+v.toFixed(1)+"%"},title:{display:true,text:"Lap time",color:m}}}}});
+  const cw=$("chips");cw.innerHTML="";
+  S.ds.forEach((d,j)=>{
+    const b=document.createElement("button");b.className="chip"+(on[j]?"":" off");b.setAttribute("aria-pressed",on[j]);
+    const sw=document.createElement("span");sw.className="sw";sw.style.borderTopColor=S.col[j][0];sw.style.borderTopStyle=S.col[j][1]?"dashed":"solid";
+    b.append(sw,d);b.onclick=()=>{on[j]=!on[j];b.classList.toggle("off",!on[j]);b.setAttribute("aria-pressed",on[j]);markGroup("");upd()};cw.append(b);
+  });
+  upd();
+}
+
+function upd(){
+  const st=S.ds.map((d,j)=>stint(j));
+  S.ds.forEach((d,j)=>{
+    const main=ch.data.datasets[2*j],tr=ch.data.datasets[2*j+1];
+    main.showLine=lines;main.pointRadius=dots?6:0;main.pointHoverRadius=dots?8:5;
+    main.data=S.raw[j].map((v,k)=>vis(j,k)?(yMode==="t"?v:S.pct[j][k]):null);main.hidden=!on[j];
+    tr.data=S.laps.map(()=>null);const s=st[j];
+    if(s&&trend&&on[j]){const cv=v=>yMode==="t"?v:(v/S.pb[j]-1)*100;tr.data[s.k[0]]=cv(s.a+s.b*s.x0);tr.data[s.k[s.k.length-1]]=cv(s.a+s.b*s.x1);tr.hidden=false}else tr.hidden=true;
+  });
+  ch.options.scales.y.title.text=yMode==="t"?"Lap time":"% off personal best";
+  ch.update();
+  let shown=0,total=0;S.ds.forEach((d,j)=>{if(!on[j])return;S.raw[j].forEach((v,k)=>{if(v===null)return;total++;if(vis(j,k))shown++})});
+  $("out").textContent="+"+lo.toFixed(1)+"% to +"+hi.toFixed(1)+"%";
+  $("cnt").textContent=`Showing ${shown.toLocaleString()} of ${total.toLocaleString()} laps`+(total-shown?` · ${(total-shown).toLocaleString()} outside this range or tyre filter`:"");
+  const w=$("lo").offsetWidth-20;$("fl").style.left=(10+w*lo/15)+"px";$("fl").style.width=(w*(hi-lo)/15)+"px";
+  table(st);kpis(st);
+}
+
+function table(st){
+  const rows=S.ds.map((d,j)=>({d,j,s:st[j]})).filter(r=>r.s&&on[r.j]).sort((a,b)=>a.s.drop-b.s.drop);
+  if(!rows.length){$("tb").innerHTML=`<tr><td colspan="7" style="white-space:normal;color:var(--muted)">No driver has four or more laps on one tyre inside this band. Try the Long runs preset.</td></tr>`;return}
+  const mx=Math.max(...rows.map(r=>Math.abs(r.s.drop)),0.001);
+  $("tb").innerHTML=rows.map(({d,j,s})=>`<tr>
+    <td><span class="sw" style="border-top-color:${S.col[j][0]};border-top-style:${S.col[j][1]?"dashed":"solid"};margin-right:8px"></span><b>${esc(d)}</b></td>
+    <td><span class="dot" style="background:${CC[s.c]||"#888"}"></span>${esc(CN[s.c]||s.c)}</td>
+    <td>${s.x0}–${s.x1}</td><td class="n">${s.n}</td><td class="n">${fmt(s.avg)}</td>
+    <td class="n">${sgn(s.drop,3)} s<span class="bar" style="width:${Math.round(Math.abs(s.drop)/mx*60)}px;opacity:${s.drop<0?.35:1}"></span></td>
+    <td class="n">${sgn(s.drop/s.avg*100,2)}%</td></tr>`).join("");
+}
+
+function kpis(st){
+  const li=(i,j,c,val,gap)=>`<li><span class="n">${i+1}</span><span><span class="dot" style="background:${CC[c]||"#888"}"></span><b>${esc(S.ds[j])}</b></span><span class="t">${val}</span><span class="g">${gap}</span></li>`;
+  const none=t=>`<li style="display:block"><span class="e">${t}</span></li>`;
+  const fast=S.ds.map((d,j)=>{let b=null,c=null;S.raw[j].forEach((v,k)=>{if(v!==null&&tyres.has(S.cmp[j][k])&&(b===null||v<b)){b=v;c=S.cmp[j][k]}});return{j,b,c}})
+    .filter(x=>on[x.j]&&x.b!==null).sort((a,b)=>a.b-b.b).slice(0,3);
+  $("k1").innerHTML=fast.length?fast.map((x,i)=>li(i,x.j,x.c,fmt(x.b),i?"+"+((x.b/fast[0].b-1)*100).toFixed(2)+"%":"")).join(""):none("No drivers or tyres selected.");
+  const runs=st.map((s,j)=>({s,j})).filter(r=>r.s&&on[r.j]);
+  if(!runs.length){const m=none("No trend lines in this band. Try the Long runs preset.");$("k2").innerHTML=m;$("k3").innerHTML=m;return}
+  const pace=runs.slice().sort((a,b)=>a.s.avg-b.s.avg).slice(0,3);
+  $("k2").innerHTML=pace.map((r,i)=>li(i,r.j,r.s.c,fmt(r.s.avg),i?"+"+((r.s.avg/pace[0].s.avg-1)*100).toFixed(2)+"%":r.s.n+" laps")).join("");
+  const wear=runs.slice().sort((a,b)=>a.s.drop-b.s.drop).slice(0,3);
+  $("k3").innerHTML=wear.map((r,i)=>li(i,r.j,r.s.c,sgn(r.s.drop,3)+" s",sgn(r.s.drop/r.s.avg*100,2)+"%")).join("");
+}
+
+function load(recs,name,keep){
+  const off=keep&&S?new Set(S.ds.filter((d,j)=>!on[j])):null;
+  S=build(recs);on=S.ds.map(d=>!(off&&off.has(d)));if(!keep)markGroup("all");$("sess").textContent=name;mkChart()}
+
+const loI=$("lo"),hiI=$("hi");
+loI.oninput=()=>{lo=Math.min(+loI.value,hi-0.1);loI.value=lo;loI.style.zIndex=3;hiI.style.zIndex=2;upd()};
+hiI.oninput=()=>{hi=Math.max(+hiI.value,lo+0.1);hiI.value=hi;hiI.style.zIndex=3;loI.style.zIndex=2;upd()};
+document.querySelectorAll("[data-p]").forEach(b=>b.onclick=()=>{[lo,hi]=b.dataset.p.split(",").map(Number);loI.value=lo;hiI.value=hi;upd()});
+$("yT").onclick=()=>{yMode="t";$("yT").classList.add("on");$("yP").classList.remove("on");upd()};
+$("yP").onclick=()=>{yMode="p";$("yP").classList.add("on");$("yT").classList.remove("on");upd()};
+$("tr").onclick=()=>{trend=!trend;const b=$("tr");b.classList.toggle("on",trend);b.setAttribute("aria-pressed",trend);b.textContent="Trend lines "+(trend?"on":"off");upd()};
+$("dots").onclick=()=>{dots=!dots;const b=$("dots");b.classList.toggle("on",dots);b.setAttribute("aria-pressed",dots);b.textContent="Dots "+(dots?"on":"off");upd()};
+$("lines").onclick=()=>{lines=!lines;const b=$("lines");b.classList.toggle("on",lines);b.setAttribute("aria-pressed",lines);b.textContent="Lap lines "+(lines?"on":"off");upd()};
+$("fuel").oninput=()=>{const v=+$("fuel").value;fuel=isFinite(v)&&v>=0&&v<=1?v:0;upd()};
+document.querySelectorAll("#groups button").forEach(b=>b.onclick=()=>{
+  const g=b.dataset.g;
+  on=S.ds.map(d=>g==="all"?true:g==="none"?false:GRP[g].split(" ").includes(d));
+  [...$("chips").children].forEach((c,j)=>{c.classList.toggle("off",!on[j]);c.setAttribute("aria-pressed",on[j])});
+  markGroup(g);upd();
+});
+document.querySelectorAll("#tyres button").forEach(b=>b.onclick=()=>{
+  const t=b.dataset.t,v=!tyres.has(t);if(v)tyres.add(t);else tyres.delete(t);
+  b.classList.toggle("on",v);b.setAttribute("aria-pressed",v);upd();
+});
+
+function parseCsv(txt){
+  const recs=[];let bad=0;
+  txt.split(/\r?\n/).forEach(line=>{
+    if(!line.trim())return;const f=line.split(/[,\t;]/).map(x=>x.trim());
+    const lap=parseInt(f[0],10);if(!isFinite(lap)){return}
+    const d=(f[1]||"").toUpperCase(),c=(f[2]||"").toUpperCase().charAt(0),t=parseT(f[3]);
+    if(!/^[A-Z0-9]{2,4}$/.test(d)||!CC[c]){bad++;return}
+    if(t)recs.push({lap,d,c,t});
+  });
+  return{recs,bad};
+}
+const toCsv=()=>"lap,driver,compound,time\n"+S.recs.slice().sort((a,b)=>a.lap-b.lap||ORDER.indexOf(a.d)-ORDER.indexOf(b.d)).map(r=>`${r.lap},${r.d},${r.c},${fmt(r.t)}`).join("\n");
+$("load").onclick=()=>{
+  const {recs,bad}=parseCsv($("csv").value);
+  if(!recs.length){$("msg").textContent="No laps found. Check each line reads lap,driver,compound,time.";return}
+  const name=$("sname").value.trim()||"Pasted session";
+  load(recs,name+": "+recs.length+" laps, "+S.ds.length+" drivers."); $("sess").textContent=name+": "+recs.length+" laps, "+S.ds.length+" drivers.";
+  $("msg").textContent="Loaded "+recs.length+" laps"+(bad?", skipped "+bad+" lines that didn't parse.":".");
+  try{localStorage.setItem("lapx",JSON.stringify({name,csv:$("csv").value}))}catch(e){}
+};
+$("copy").onclick=async()=>{const t=toCsv();$("csv").value=t;try{await navigator.clipboard.writeText(t);$("msg").textContent="Copied as CSV, and placed in the box above."}catch(e){$("msg").textContent="Placed in the box above; select it and copy."}};
+$("reset").onclick=()=>{try{localStorage.removeItem("lapx")}catch(e){}load(sampleRecs(),SAMPLE_NAME);$("msg").textContent="Showing the original session."};
+
+new MutationObserver(()=>mkChart()).observe(document.documentElement,{attributes:true,attributeFilter:["data-theme"]});
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change",()=>mkChart());
+addEventListener("resize",()=>{const w=$("lo").offsetWidth-20;$("fl").style.left=(10+w*lo/15)+"px";$("fl").style.width=(w*(hi-lo)/15)+"px"});
+
+let saved=null;try{saved=JSON.parse(localStorage.getItem("lapx")||"null")}catch(e){}
+if(saved&&saved.csv){const {recs}=parseCsv(saved.csv);if(recs.length){$("csv").value=saved.csv;$("sname").value=saved.name||"";load(recs,"");$("sess").textContent=(saved.name||"Pasted session")+": "+recs.length+" laps, "+S.ds.length+" drivers.";}else load(sampleRecs(),SAMPLE_NAME)}
+else load(sampleRecs(),SAMPLE_NAME);
+
+const sel=$("sessSel"),lstat=$("lstat"),autoB=$("auto");
+const say=(t,err)=>{lstat.textContent=t;lstat.classList.toggle("err",!!err)};
+(async()=>{
+  let busy=false,timer=null,listed=false;
+  async function api(path){
+    const r=await fetch(path,{cache:"no-store"});const t=await r.text();
+    if(!r.ok)throw new Error(t.trim()||("The local server answered HTTP "+r.status));
+    return t;
+  }
+  try{await api("/api/ping")}catch(e){
+    $("lapp").style.display="none";
+    say("Showing a sample session. Run f1_lap_explorer.py to load sessions from OpenF1.");return;
+  }
+  async function listSessions(){
+    const list=JSON.parse(await api("/api/sessions?year="+new Date().getFullYear()));
+    const keep=sel.value;sel.innerHTML="";
+    const groups=new Map(),day=d=>new Date(d).toLocaleDateString([], {day:"numeric",month:"short"});
+    list.forEach(s=>{
+      const mk=String(s.meeting_key??s.meeting);
+      if(!groups.has(mk)){
+        const last=list.filter(x=>String(x.meeting_key??x.meeting)===mk).map(x=>x.start).sort().pop();
+        const g=document.createElement("optgroup");g.label=String(s.meeting||"Event")+" · "+day(last);groups.set(mk,g);sel.append(g);
+      }
+      const o=document.createElement("option");o.value=String(s.key);o.textContent=String(s.session||s.label)+(Date.parse(s.start)>Date.now()?" (not started)":"");groups.get(mk).append(o);
+    });
+    listed=true;
+    let want=null;try{want=localStorage.getItem("lapx-sess")}catch(e){}
+    const ended=list.find(s=>Date.parse(s.end)<Date.now());
+    sel.value=[keep,want,ended&&String(ended.key)].find(v=>v&&[...sel.options].some(o=>o.value===v))||(sel.options[0]?.value??"");
+  }
+  async function fetchSession(){
+    if(busy)return;busy=true;$("refresh").disabled=true;
+    try{
+      if(!listed){say("Finding sessions…");await listSessions()}
+      const key=sel.value;if(!key){say("No sessions found.",true);return}
+      say("Fetching laps from OpenF1…");
+      const out=await api("/api/laps?session="+encodeURIComponent(key));
+      const first=out.split("\n")[0]||"",name=first.startsWith("#")?first.slice(1).split("|")[0].trim():"Session";
+      const {recs}=parseCsv(out);
+      if(!recs.length){say("No lap times published for this session yet. Free OpenF1 data usually appears about half an hour after a session ends.");return}
+      const same=S&&S.key===key;
+      load(recs,name,same);S.key=key;
+      if(!same){
+        const sn=name.split(" · ").pop();const band=/qualifying|shootout/i.test(sn)?[0,2]:/race|sprint/i.test(sn)?[0,8]:[3,8];
+        [lo,hi]=band;$("lo").value=lo;$("hi").value=hi;upd();
+      }
+      $("sess").textContent=name+": "+recs.length+" laps, "+S.ds.length+" drivers. Data from OpenF1.";
+      say("Updated "+new Date().toLocaleTimeString([], {hour:"2-digit",minute:"2-digit",second:"2-digit"})+" · "+recs.length+" laps");
+    }catch(e){say(String(e.message||e),true)}
+    finally{busy=false;$("refresh").disabled=false}
+  }
+  $("refresh").onclick=fetchSession;
+  sel.onchange=()=>{try{localStorage.setItem("lapx-sess",sel.value)}catch(e){}fetchSession()};
+  autoB.onclick=()=>{
+    const v=!timer;autoB.classList.toggle("on",v);autoB.setAttribute("aria-pressed",v);autoB.textContent="Auto-refresh "+(v?"every minute":"off");
+    if(v){timer=setInterval(fetchSession,60000);fetchSession()}else{clearInterval(timer);timer=null}
+  };
+  fetchSession();
+})();
+}
+</script>
+</body>
+</html>

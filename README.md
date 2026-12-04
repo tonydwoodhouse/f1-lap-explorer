@@ -1,6 +1,6 @@
 # F1 Lap Explorer
 
-See who held their pace on the long runs. Lap explorer charts every lap of an F1 session, separates quali simulations from long runs, fits a trend line through each driver's long run, and ranks drivers by single-lap speed, race pace and tyre drop-off.
+See who held their pace on the long runs. F1 Lap Explorer charts every lap of an F1 session, separates quali simulations from long runs, fits a trend line through each driver's long run, and ranks drivers by single-lap speed, race pace and tyre drop-off.
 
 ![Overview: top-three rankings, session picker and filters](screenshots/overview.png)
 

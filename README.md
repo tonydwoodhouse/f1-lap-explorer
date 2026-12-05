@@ -2,6 +2,10 @@
 
 See who held their pace on the long runs. F1 Lap Explorer charts every lap of an F1 session, separates quali simulations from long runs, fits a trend line through each driver's long run, and ranks drivers by single-lap speed, race pace and tyre drop-off.
 
+**[Try the live demo](https://tonydwoodhouse.github.io/f1-lap-explorer/)** with a sample session, or [download it](#run-it) to load any session from OpenF1.
+
+![Switching between quali sims and long runs, filtering to the top four teams and showing only the trend lines](screenshots/demo.gif)
+
 ![Overview: top-three rankings, session picker and filters](screenshots/overview.png)
 
 ![Long-run trend lines for the top four teams, with lap dots and lines hidden](screenshots/trends.png)
@@ -41,7 +45,7 @@ Race pace compares averages from runs on different tyres and fuel loads, so chec
 
 Session data comes from [OpenF1](https://openf1.org), a free, community-run API. Its free tier publishes a session's data after the session ends (usually within about half an hour); data during a live session needs a paid OpenF1 account. The app spaces out its requests and retries when OpenF1 asks it to slow down, and it caches finished sessions while it runs.
 
-When the local server isn't running (for example if you open `index.html` directly), the page shows a built-in sample: 2026 Abu Dhabi Grand Prix, Practice 2.
+When the local server isn't running (on the [live demo](https://tonydwoodhouse.github.io/f1-lap-explorer/), or if you open `index.html` directly), the page shows a built-in sample: 2026 Abu Dhabi Grand Prix, Practice 2. Everything else works on the sample, including pasting your own CSV.
 
 Out-laps from the pit exit have no lap time, so a session's first timed lap is usually lap 2.
 

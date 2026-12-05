@@ -392,7 +392,10 @@ const say=(t,err)=>{lstat.textContent=t;lstat.classList.toggle("err",!!err)};
   }
   try{await api("/api/ping")}catch(e){
     $("lapp").style.display="none";
-    say("Showing a sample session. Run f1_lap_explorer.py to load sessions from OpenF1.");return;
+    const demo=/github\.io$/.test(location.hostname);
+    say(demo?"Demo with one sample session (2026 Abu Dhabi FP2). To load any session from OpenF1,":"Showing a sample session. Run f1_lap_explorer.py to load sessions from OpenF1.");
+    if(demo){const a=document.createElement("a");a.href="https://github.com/tonydwoodhouse/f1-lap-explorer";a.textContent="download it from GitHub";a.style.color="var(--acc)";lstat.append(" ",a,".")}
+    return;
   }
   async function listSessions(){
     const list=JSON.parse(await api("/api/sessions?year="+new Date().getFullYear()));

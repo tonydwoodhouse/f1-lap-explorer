@@ -322,7 +322,7 @@ function table(st){
 }
 
 function kpis(st){
-  const li=(i,j,c,val,gap)=>`<li><span class="n">${i+1}</span><span><span class="dot" style="background:${CC[c]||"#888"}"></span><b>${esc(S.ds[j])}</b></span><span class="t">${val}</span><span class="g">${gap}</span></li>`;
+  const li=(i,j,c,val,gap)=>`<li><span class="n">${i+1}</span><span><span class="dot" style="background:${S.col[j][0]};border:3px solid ${CC[c]||"#888"};width:14px;height:14px;vertical-align:-2px"></span><b>${esc(S.ds[j])}</b></span><span class="t">${val}</span><span class="g">${gap}</span></li>`;
   const none=t=>`<li style="display:block"><span class="e">${t}</span></li>`;
   const fast=S.ds.map((d,j)=>{let b=null,c=null;S.raw[j].forEach((v,k)=>{if(v!==null&&tyres.has(S.cmp[j][k])&&(b===null||v<b)){b=v;c=S.cmp[j][k]}});return{j,b,c}})
     .filter(x=>on[x.j]&&x.b!==null).sort((a,b)=>a.b-b.b).slice(0,3);

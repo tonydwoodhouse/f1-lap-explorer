@@ -81,6 +81,9 @@ button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .live{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin:0 0 16px;font-size:14px;color:var(--muted)}
 .live select{font:inherit;font-size:16px;min-height:36px;padding:0 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);max-width:100%}
 .live .stat{flex:1 1 220px}
+.live .cw{display:inline-flex;align-items:center;gap:6px;padding:2px 10px 2px 0;color:var(--ink)}
+.live .cw input[type=range]{width:90px;accent-color:var(--acc)}
+.live .cw input[type=checkbox]{width:18px;height:18px;accent-color:var(--acc)}
 .live .err{color:light-dark(#b3261e,#ff8a80)}
 </style>
 <section class="band" style="padding-top:0">
@@ -90,9 +93,12 @@ button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
       <select id="sessSel" aria-label="Session"></select>
       <button id="refresh">Refresh</button>
       <button id="auto" aria-pressed="false">Auto-refresh off</button>
+      <button id="combine" aria-pressed="false">Combine sessions</button>
     </span>
     <span class="stat" id="lstat">Connecting…</span>
+    <span class="stat" id="lwin" hidden style="flex-basis:100%"></span>
   </div>
+  <div class="live" id="combo" hidden></div>
   <div class="ctl">
     <span>Show laps between</span>
     <div class="dual"><div class="tr"></div><div class="fl" id="fl"></div>
@@ -158,7 +164,7 @@ textarea,.txt{width:100%;font:14px/1.4 ui-monospace,Menlo,monospace;padding:10px
     <p class="sub">Paste one lap per line as <code>lap,driver,compound,time</code>, for example <code>19,NOR,S,1:29.353</code>. Compound is S, M, H, I or W. Time can be 1:29.353 or 89.353. Lines without a time are skipped. Commas, tabs or semicolons all work.</p>
     <input id="sname" class="txt" placeholder="Session name, such as Abu Dhabi FP2" aria-label="Session name">
     <textarea id="csv" rows="8" aria-label="Lap data" placeholder="lap,driver,compound,time"></textarea>
-    <div class="ctl" style="margin-top:8px"><button id="load">Load data</button><button id="copy">Copy current data</button><button id="reset">Back to the original session</button></div>
+    <div class="ctl" style="margin-top:8px"><button id="load">Load data</button><button id="copy">Copy current data</button><button id="diagb">Copy diagnostics</button><button id="reset">Back to the original session</button></div>
     <p id="msg" role="status"></p>
   </details>
   <p class="sub" style="font-size:13px;margin-top:14px">The sample session (shown when the local server isn't running) is 2026 Abu Dhabi FP2. Sessions come from <a href="https://openf1.org" style="color:inherit">OpenF1</a>, a free, unofficial community API; its free tier publishes a session's data after it ends. Out-laps from the pit exit have no lap time.</p>
@@ -219,66 +225,114 @@ function sampleRecs(){
   }));
   return recs;
 }
-function build(recs){
+const LOG=[];let logSink=null;
+function log(...a){
+  const line=new Date().toISOString().slice(11,23)+" "+a.map(x=>typeof x==="string"?x:JSON.stringify(x)).join(" ");
+  LOG.push(line);if(LOG.length>800)LOG.shift();
+  try{console.log("[lapx] "+line)}catch(e){}
+  if(logSink)try{logSink(line)}catch(e){}
+}
+addEventListener("error",e=>log("ERROR",String(e.message),(e.filename||"").split("/").pop()+":"+(e.lineno||"")));
+addEventListener("unhandledrejection",e=>log("ERROR (promise)",String(e.reason&&e.reason.stack||e.reason)));
+document.addEventListener("click",e=>{const b=e.target.closest&&e.target.closest("button");if(b)log("click",(b.id||b.dataset.p||b.dataset.g||b.dataset.t||b.textContent||"").trim().slice(0,40))},true);
+document.addEventListener("change",e=>{const t=e.target;if(t&&t.tagName==="INPUT")log("change",t.id||t.getAttribute("aria-label")||t.type,t.type==="checkbox"?t.checked:t.value)},true);
+function diag(){
+  try{return{lo,hi,yMode,trend,dots,lines,fuel,tyres:[...tyres],on:on.filter(Boolean).length+"/"+on.length,removed:excl.size,
+    sessions:S&&S.meta.map(m=>shortName(m.name)+" x"+m.weight),drivers:S&&S.ds.length,laps:S&&S.recs.length,positions:S&&S.lapno.length,
+    chart:ch?{datasets:ch.data.datasets.length,drawn:ch.data.datasets.filter(d=>!d.hidden&&d.data.some(v=>v!==null)).length,
+      y:ch.scales.y?[ch.scales.y.min,ch.scales.y.max]:null,size:[ch.width,ch.height]}:null}}
+  catch(e){return{diagError:String(e)}}
+}
+function build(recs,meta){
+  meta=meta&&meta.length?meta:[{name:"",weight:1}];
   const ds=[];recs.forEach(r=>{if(!ds.includes(r.d))ds.push(r.d)});
   const rank=d=>{const i=ORDER.indexOf(d);return i<0?99:i};
   ds.sort((a,b)=>rank(a)-rank(b));
-  const l0=Math.min(...recs.map(r=>r.lap)),l1=Math.max(...recs.map(r=>r.lap));
-  const laps=[];for(let l=l0;l<=l1;l++)laps.push(l);
-  const raw=ds.map(()=>laps.map(()=>null)),cmp=ds.map(()=>laps.map(()=>"M"));
-  recs.forEach(r=>{const j=ds.indexOf(r.d),k=r.lap-l0;raw[j][k]=r.t;cmp[j][k]=r.c});
-  const pb=raw.map(a=>Math.min(...a.filter(v=>v!==null)));
-  const pct=raw.map((a,j)=>a.map(v=>v===null?null:(v/pb[j]-1)*100));
+  const lapno=[],sid=[],lab=[],ranges=[],pos={};
+  meta.forEach((m,i)=>{
+    const rs=recs.filter(r=>(r.s||0)===i);if(!rs.length)return;
+    if(lapno.length){for(let g=0;g<2;g++){lapno.push(null);sid.push(-1);lab.push("")}}
+    const l0=Math.min(...rs.map(r=>r.lap)),l1=Math.max(...rs.map(r=>r.lap)),k0=lapno.length;
+    for(let l=l0;l<=l1;l++){pos[i+"|"+l]=lapno.length;lapno.push(l);sid.push(i);lab.push(String(l))}
+    ranges.push({i,k0,k1:lapno.length-1});
+  });
+  const raw=ds.map(()=>lapno.map(()=>null)),cmp=ds.map(()=>lapno.map(()=>"M"));
+  recs.forEach(r=>{const j=ds.indexOf(r.d),k=pos[(r.s||0)+"|"+r.lap];if(k===undefined)return;raw[j][k]=r.t;cmp[j][k]=r.c});
+  const pb=raw.map(a=>meta.map((m,i)=>{let b=null;a.forEach((v,k)=>{if(v!==null&&sid[k]===i&&(b===null||v<b))b=v});return b}));
+  const pct=raw.map((a,j)=>a.map((v,k)=>v===null?null:(v/pb[j][sid[k]]-1)*100));
   const col=ds.map((d,i)=>TEAM[d]||[SPARE[i%SPARE.length],0]);
-  return{ds,laps,raw,cmp,pb,pct,col,recs};
+  return{ds,raw,cmp,pb,pct,col,recs,lapno,sid,lab,ranges,meta};
 }
 
 let S,ch=null,on=[],lo=3,hi=8,yMode="t",trend=true,fuel=0,dots=true,lines=true;
-const excl=new Set();const xk=(j,k)=>S.ds[j]+"|"+S.laps[k];
+const excl=new Set();const xk=(j,k)=>S.ds[j]+"|"+S.sid[k]+"|"+S.lapno[k];
 const tyres=new Set(["S","M","H","I","W","U"]);
+const multi=()=>S.meta.length>1;
 const vis=(j,k)=>{const p=S.pct[j][k];return p!==null&&p>=lo-1e-9&&p<=hi+1e-9&&tyres.has(S.cmp[j][k])&&!excl.has(xk(j,k))};
 const markGroup=g=>document.querySelectorAll("#groups button").forEach(b=>b.classList.toggle("on",b.dataset.g===g));
-function stint(j){
-  const groups=[];let g=null;
-  S.laps.forEach((l,k)=>{
-    if(!vis(j,k))return;const c=S.cmp[j][k];
+function stint(j,i){
+  const groups=[];let g=null;const r=S.ranges.find(x=>x.i===i);if(!r)return null;
+  for(let k=r.k0;k<=r.k1;k++){
+    if(!vis(j,k))continue;const c=S.cmp[j][k],l=S.lapno[k];
     if(g&&c===g.c&&l-g.last<=2){g.k.push(k);g.last=l}else{g={c,k:[k],last:l};groups.push(g)}
-  });
+  }
   let best=null;groups.forEach(x=>{if(x.k.length>=4&&(!best||x.k.length>best.k.length))best=x});
   if(!best)return null;
-  const xs=best.k.map(k=>S.laps[k]),ys=best.k.map(k=>S.raw[j][k]),n=xs.length;
+  const xs=best.k.map(k=>S.lapno[k]),ys=best.k.map(k=>S.raw[j][k]),n=xs.length;
   const mx=xs.reduce((a,b)=>a+b,0)/n,my=ys.reduce((a,b)=>a+b,0)/n;
-  let sxy=0,sxx=0;xs.forEach((x,i)=>{sxy+=(x-mx)*(ys[i]-my);sxx+=(x-mx)*(x-mx)});
+  let sxy=0,sxx=0;xs.forEach((x,q)=>{sxy+=(x-mx)*(ys[q]-my);sxx+=(x-mx)*(x-mx)});
   const b=sxx?sxy/sxx:0;
-  return{c:best.c,k:best.k,x0:xs[0],x1:xs[n-1],n,avg:my,b,a:my-b*mx,drop:b+fuel};
+  return{i,c:best.c,k:best.k,x0:xs[0],x1:xs[n-1],n,avg:my,b,a:my-b*mx,drop:b+fuel};
+}
+const stints=j=>S.meta.map((m,i)=>stint(j,i));
+function combine(st){
+  const ref=S.meta.map((m,i)=>{let b=null;st.forEach(a=>{const s=a[i];if(s&&(b===null||s.avg<b))b=s.avg});return b});
+  return st.map((a,j)=>{
+    let w=0,gap=0,drop=0,n=0,top=null;
+    a.forEach((s,i)=>{const wt=S.meta[i].weight;if(!s||!(wt>0))return;w+=wt;gap+=wt*(s.avg/ref[i]-1)*100;drop+=wt*s.drop;n++;if(!top||wt>S.meta[top.i].weight)top=s});
+    return w?{j,gap:gap/w,drop:drop/w,n,c:top.c,top}:null;
+  });
 }
 
 function chrome(){
   const p=$("probe");p.style.color="var(--muted)";const m=getComputedStyle(p).color;
   p.style.color="var(--grid)";const g=getComputedStyle(p).color;return{m,g};
 }
+const shortName=n=>{n=String(n||"");const p=n.match(/^Practice (\d)/i);if(p)return "FP"+p[1];if(/sprint (qualifying|shootout)/i.test(n))return "SQ";if(/^sprint$/i.test(n))return "Sprint";if(/^qualifying$/i.test(n))return "Quali";return n};
 function mkChart(){
-  if(ch)ch.destroy();
+  if(ch){try{ch.destroy()}catch(e){log("chart destroy failed",String(e))}ch=null}
+  log("mkChart",{drivers:S.ds.length,positions:S.lapno.length,sessions:S.meta.length});
   const {m,g}=chrome();
   const sets=[];
   S.ds.forEach((d,j)=>{
     const [c,second]=S.col[j];
     sets.push({label:d,data:[],borderColor:c,borderWidth:2,borderDash:second?[6,4]:[],tension:0,spanGaps:false,
-      pointBackgroundColor:c,pointBorderColor:S.cmp[j].map(x=>CC[x]||"#888"),pointBorderWidth:3,pointRadius:6,pointHoverRadius:8,pointHoverBorderWidth:3});
-    sets.push({label:d+" trend",isTrend:true,data:[],borderColor:c+(second?"4d":"80"),borderWidth:7,borderCapStyle:"round",pointRadius:0,pointHoverRadius:0,spanGaps:true,tension:0});
+      pointBackgroundColor:c,pointBorderColor:S.cmp[j].map(x=>CC[x]||"#888"),pointBorderWidth:1.5,pointRadius:6,pointHoverRadius:8,pointHoverBorderWidth:1.5});
+    sets.push({label:d+" trend",isTrend:true,data:[],borderColor:c+(second?"4d":"80"),borderWidth:7,borderCapStyle:"round",pointRadius:0,pointHoverRadius:0,spanGaps:false,tension:0});
     sets.push({label:d+" removed",isExcl:true,data:[],showLine:false,pointStyle:"crossRot",pointRadius:7,pointHoverRadius:9,borderColor:c,pointBorderWidth:2.5,backgroundColor:c});
   });
-  ch=new Chart($("c"),{type:"line",data:{labels:S.laps,datasets:sets},
+  const bands={id:"bands",beforeDatasetsDraw(c){
+    if(!multi())return;const {ctx,chartArea:a,scales:{x}}=c;
+    S.ranges.forEach((r,q)=>{
+      const x0=x.getPixelForValue(r.k0)-8,x1=x.getPixelForValue(r.k1)+8;
+      ctx.save();if(q%2){ctx.fillStyle="rgba(127,127,127,0.08)";ctx.fillRect(x0,a.top,x1-x0,a.bottom-a.top)}
+      ctx.fillStyle=m;ctx.font="600 12px system-ui,sans-serif";
+      ctx.fillText(shortName(S.meta[r.i].name)+"  ×"+S.meta[r.i].weight,Math.max(x0+6,a.left+4),a.top-6);ctx.restore();
+    });
+  }};
+  ch=new Chart($("c"),{type:"line",data:{labels:S.lab,datasets:sets},plugins:[bands],
     options:{responsive:true,maintainAspectRatio:false,animation:false,interaction:{mode:"nearest",intersect:false},
+      layout:{padding:{top:multi()?20:0}},
       onClick:(e)=>{
         const hit=ch.getElementsAtEventForMode(e,"nearest",{intersect:true},false).find(h=>!ch.data.datasets[h.datasetIndex].isTrend);
         if(!hit)return;const j=Math.floor(hit.datasetIndex/3),key=xk(j,hit.index);
         if(excl.has(key))excl.delete(key);else excl.add(key);upd();
       },
       onHover:(e,els)=>{e.native.target.style.cursor=els.some(h=>!ch.data.datasets[h.datasetIndex].isTrend)?"pointer":"default"},
-      plugins:{legend:{display:false},tooltip:{filter:i=>!i.dataset.isTrend,callbacks:{title:i=>"Lap "+i[0].label,
-        label:i=>{const j=Math.floor(i.datasetIndex/3),k=i.dataIndex;return S.ds[j]+"  "+fmt(S.raw[j][k])+"  +"+S.pct[j][k].toFixed(2)+"%  "+(CN[S.cmp[j][k]]||"")+(i.dataset.isExcl?"  (removed: click to restore)":"")}}}},
-      scales:{x:{title:{display:true,text:"Lap",color:m},grid:{display:false},ticks:{color:m}},
+      plugins:{legend:{display:false},tooltip:{filter:i=>!i.dataset.isTrend,callbacks:{
+        title:i=>{if(!i||!i.length)return "";const k=i[0].dataIndex;return (multi()?shortName(S.meta[S.sid[k]].name)+" · ":"")+"Lap "+S.lapno[k]},
+        label:i=>{const j=Math.floor(i.datasetIndex/3),k=i.dataIndex;if(!S.ds[j]||S.raw[j][k]==null)return "";return S.ds[j]+"  "+fmt(S.raw[j][k])+"  +"+S.pct[j][k].toFixed(2)+"%  "+(CN[S.cmp[j][k]]||"")+(i.dataset.isExcl?"  (removed: click to restore)":"")}}}},
+      scales:{x:{title:{display:true,text:multi()?"Lap, by session":"Lap",color:m},grid:{display:false},ticks:{color:m,autoSkip:true,maxRotation:0}},
         y:{grid:{color:g},ticks:{color:m,callback:v=>yMode==="t"?(Math.floor(v/60)+":"+(v-Math.floor(v/60)*60).toFixed(1).padStart(4,"0")):"+"+v.toFixed(1)+"%"},title:{display:true,text:"Lap time",color:m}}}}});
   const cw=$("chips");cw.innerHTML="";
   S.ds.forEach((d,j)=>{
@@ -290,19 +344,32 @@ function mkChart(){
 }
 
 function upd(){
-  const st=S.ds.map((d,j)=>stint(j));
+  try{updInner()}catch(e){
+    log("ERROR in upd",String(e&&e.stack||e),diag());
+    const c=$("cnt");if(c)c.textContent="Drawing the chart failed. Click Refresh; if it keeps happening, use Copy diagnostics at the bottom of the page.";
+  }
+}
+function updInner(){
+  if(!ch){log("upd with no chart: rebuilding");mkChart();return}
+  const st=S.ds.map((d,j)=>stints(j));
   S.ds.forEach((d,j)=>{
     const main=ch.data.datasets[3*j],tr=ch.data.datasets[3*j+1],ex=ch.data.datasets[3*j+2];
     main.showLine=lines;main.pointRadius=dots?6:0;main.pointHoverRadius=dots?8:5;
     main.data=S.raw[j].map((v,k)=>vis(j,k)?(yMode==="t"?v:S.pct[j][k]):null);main.hidden=!on[j];
     ex.data=S.raw[j].map((v,k)=>v!==null&&on[j]&&excl.has(xk(j,k))?(yMode==="t"?v:S.pct[j][k]):null);ex.hidden=!on[j];
-    tr.data=S.laps.map(()=>null);const s=st[j];
-    if(s&&trend&&on[j]){const cv=v=>yMode==="t"?v:(v/S.pb[j]-1)*100;tr.data[s.k[0]]=cv(s.a+s.b*s.x0);tr.data[s.k[s.k.length-1]]=cv(s.a+s.b*s.x1);tr.hidden=false}else tr.hidden=true;
+    tr.data=S.lapno.map(()=>null);let any=false;
+    if(trend&&on[j])st[j].forEach(s=>{
+      if(!s||!(S.meta[s.i].weight>0))return;any=true;
+      const pb=S.pb[j][s.i],cv=v=>yMode==="t"?v:(v/pb-1)*100;
+      for(let k=s.k[0];k<=s.k[s.k.length-1];k++)tr.data[k]=cv(s.a+s.b*S.lapno[k]);
+    });
+    tr.hidden=!any;
   });
   $("restore").hidden=!excl.size;$("restore").textContent="Restore "+excl.size+" removed lap"+(excl.size===1?"":"s");
   ch.options.scales.y.title.text=yMode==="t"?"Lap time":"% off personal best";
   ch.update();
   let shown=0,total=0;S.ds.forEach((d,j)=>{if(!on[j])return;S.raw[j].forEach((v,k)=>{if(v===null)return;total++;if(vis(j,k))shown++})});
+  if(total&&!shown)log("no laps visible",diag());
   $("out").textContent="+"+lo.toFixed(1)+"% to +"+hi.toFixed(1)+"%";
   $("cnt").textContent=`Showing ${shown.toLocaleString()} of ${total.toLocaleString()} laps`+(total-shown?` · ${(total-shown).toLocaleString()} outside this range or tyre filter`:"");
   const w=$("lo").offsetWidth-20;$("fl").style.left=(10+w*lo/15)+"px";$("fl").style.width=(w*(hi-lo)/15)+"px";
@@ -310,24 +377,41 @@ function upd(){
 }
 
 function table(st){
-  const rows=S.ds.map((d,j)=>({d,j,s:st[j]})).filter(r=>r.s&&on[r.j]).sort((a,b)=>a.s.drop-b.s.drop);
+  const rows=[];S.ds.forEach((d,j)=>{if(on[j])st[j].forEach(s=>{if(s)rows.push({d,j,s})})});
+  rows.sort((a,b)=>a.s.drop-b.s.drop);
   if(!rows.length){$("tb").innerHTML=`<tr><td colspan="7" style="white-space:normal;color:var(--muted)">No driver has four or more laps on one tyre inside this band. Try the Long runs preset.</td></tr>`;return}
   const mx=Math.max(...rows.map(r=>Math.abs(r.s.drop)),0.001);
-  $("tb").innerHTML=rows.map(({d,j,s})=>`<tr>
+  $("tb").innerHTML=rows.map(({d,j,s})=>`<tr${multi()&&!(S.meta[s.i].weight>0)?' style="opacity:.45"':""}>
     <td><span class="sw" style="border-top-color:${S.col[j][0]};border-top-style:${S.col[j][1]?"dashed":"solid"};margin-right:8px"></span><b>${esc(d)}</b></td>
     <td><span class="dot" style="background:${CC[s.c]||"#888"}"></span>${esc(CN[s.c]||s.c)}</td>
-    <td>${s.x0}–${s.x1}</td><td class="n">${s.n}</td><td class="n">${fmt(s.avg)}</td>
+    <td>${multi()?esc(shortName(S.meta[s.i].name))+" ":""}${s.x0}–${s.x1}</td><td class="n">${s.n}</td><td class="n">${fmt(s.avg)}</td>
     <td class="n">${sgn(s.drop,3)} s<span class="bar" style="width:${Math.round(Math.abs(s.drop)/mx*60)}px;opacity:${s.drop<0?.35:1}"></span></td>
     <td class="n">${sgn(s.drop/s.avg*100,2)}%</td></tr>`).join("");
 }
 
 function kpis(st){
-  const li=(i,j,c,val,gap)=>`<li><span class="n">${i+1}</span><span><span class="dot" style="background:${S.col[j][0]};border:3px solid ${CC[c]||"#888"};width:14px;height:14px;vertical-align:-2px"></span><b>${esc(S.ds[j])}</b></span><span class="t">${val}</span><span class="g">${gap}</span></li>`;
+  const li=(i,j,c,val,gap)=>`<li><span class="n">${i+1}</span><span><span class="dot" style="background:${S.col[j][0]};border:1.5px solid ${CC[c]||"#888"};width:13px;height:13px;vertical-align:-2px"></span><b>${esc(S.ds[j])}</b></span><span class="t">${val}</span><span class="g">${gap}</span></li>`;
   const none=t=>`<li style="display:block"><span class="e">${t}</span></li>`;
-  const fast=S.ds.map((d,j)=>{let b=null,c=null;S.raw[j].forEach((v,k)=>{if(v!==null&&tyres.has(S.cmp[j][k])&&(b===null||v<b)){b=v;c=S.cmp[j][k]}});return{j,b,c}})
+  const labels=document.querySelectorAll(".kpi .l");
+  if(labels.length===3){
+    labels[1].textContent=multi()?"Best race pace · weighted gap across sessions":"Best race pace · long-run trend average";
+    labels[2].textContent=multi()?"Least tyre wear · weighted drop-off per lap":"Least tyre wear · trend drop-off per lap";
+  }
+  const fast=S.ds.map((d,j)=>{let b=null,c=null,i=0;S.raw[j].forEach((v,k)=>{if(v!==null&&tyres.has(S.cmp[j][k])&&(b===null||v<b)){b=v;c=S.cmp[j][k];i=S.sid[k]}});return{j,b,c,i}})
     .filter(x=>on[x.j]&&x.b!==null).sort((a,b)=>a.b-b.b).slice(0,3);
-  $("k1").innerHTML=fast.length?fast.map((x,i)=>li(i,x.j,x.c,fmt(x.b),i?"+"+((x.b/fast[0].b-1)*100).toFixed(2)+"%":"")).join(""):none("No drivers or tyres selected.");
-  const runs=st.map((s,j)=>({s,j})).filter(r=>r.s&&on[r.j]);
+  const tag=x=>multi()?" · "+esc(shortName(S.meta[x.i].name)):"";
+  $("k1").innerHTML=fast.length?fast.map((x,i)=>li(i,x.j,x.c,fmt(x.b),(i?"+"+((x.b/fast[0].b-1)*100).toFixed(2)+"%":"")+tag(x))).join(""):none("No drivers or tyres selected.");
+  if(multi()){
+    const cb=combine(st).filter(r=>r&&on[r.j]);
+    if(!cb.length){const m=none("No trend lines in this band, or every session is weighted 0.");$("k2").innerHTML=m;$("k3").innerHTML=m;return}
+    const ses=r=>r.n+" session"+(r.n===1?"":"s");
+    const pace=cb.slice().sort((a,b)=>a.gap-b.gap).slice(0,3);
+    $("k2").innerHTML=pace.map((r,i)=>li(i,r.j,r.c,"+"+(r.gap-pace[0].gap).toFixed(2)+"%",ses(r))).join("");
+    const wear=cb.slice().sort((a,b)=>a.drop-b.drop).slice(0,3);
+    $("k3").innerHTML=wear.map((r,i)=>li(i,r.j,r.c,sgn(r.drop,3)+" s",ses(r))).join("");
+    return;
+  }
+  const runs=st.map((a,j)=>({s:a[0],j})).filter(r=>r.s&&on[r.j]);
   if(!runs.length){const m=none("No trend lines in this band. Try the Long runs preset.");$("k2").innerHTML=m;$("k3").innerHTML=m;return}
   const pace=runs.slice().sort((a,b)=>a.s.avg-b.s.avg).slice(0,3);
   $("k2").innerHTML=pace.map((r,i)=>li(i,r.j,r.s.c,fmt(r.s.avg),i?"+"+((r.s.avg/pace[0].s.avg-1)*100).toFixed(2)+"%":r.s.n+" laps")).join("");
@@ -335,9 +419,10 @@ function kpis(st){
   $("k3").innerHTML=wear.map((r,i)=>li(i,r.j,r.s.c,sgn(r.s.drop,3)+" s",sgn(r.s.drop/r.s.avg*100,2)+"%")).join("");
 }
 
-function load(recs,name,keep){
+function load(recs,name,keep,meta){
+  log("load",{laps:recs.length,sessions:(meta||[]).map(m=>shortName(m.name)+" x"+m.weight),keep:!!keep});
   const off=keep&&S?new Set(S.ds.filter((d,j)=>!on[j])):null;
-  if(!keep)excl.clear();S=build(recs);on=S.ds.map(d=>!(off&&off.has(d)));if(!keep)markGroup("all");$("sess").textContent=name;mkChart()}
+  if(!keep)excl.clear();S=build(recs,meta);on=S.ds.map(d=>!(off&&off.has(d)));if(!keep)markGroup("all");$("sess").textContent=name;mkChart()}
 
 const loI=$("lo"),hiI=$("hi");
 loI.oninput=()=>{lo=Math.min(+loI.value,hi-0.1);loI.value=lo;loI.style.zIndex=3;hiI.style.zIndex=2;upd()};
@@ -381,6 +466,10 @@ $("load").onclick=()=>{
   $("msg").textContent="Loaded "+recs.length+" laps"+(bad?", skipped "+bad+" lines that didn't parse.":".");
   try{localStorage.setItem("lapx",JSON.stringify({name,csv:$("csv").value}))}catch(e){}
 };
+$("diagb").onclick=async()=>{
+  const t="Lap explorer diagnostics "+new Date().toISOString()+"\n"+JSON.stringify(diag(),null,1)+"\n\nLog:\n"+LOG.join("\n");
+  $("csv").value=t;try{await navigator.clipboard.writeText(t);$("msg").textContent="Diagnostics copied, and placed in the box above. Paste them into the chat with Claude."}catch(e){$("msg").textContent="Diagnostics placed in the box above; select it and copy."}
+};
 $("copy").onclick=async()=>{const t=toCsv();$("csv").value=t;try{await navigator.clipboard.writeText(t);$("msg").textContent="Copied as CSV, and placed in the box above."}catch(e){$("msg").textContent="Placed in the box above; select it and copy."}};
 $("reset").onclick=()=>{try{localStorage.removeItem("lapx")}catch(e){}load(sampleRecs(),SAMPLE_NAME);$("msg").textContent="Showing the original session."};
 
@@ -395,20 +484,41 @@ else load(sampleRecs(),SAMPLE_NAME);
 const sel=$("sessSel"),lstat=$("lstat"),autoB=$("auto");
 const say=(t,err)=>{lstat.textContent=t;lstat.classList.toggle("err",!!err)};
 (async()=>{
-  let busy=false,timer=null,listed=false,note="";
+  let busy=false,timer=null,listed=false,note="",src="";
+  let sessList=[];
   async function api(path){
     const r=await fetch(path,{cache:"no-store"});const t=await r.text();
     try{note=decodeURIComponent(r.headers.get("X-Note")||"")}catch(e){note=""}
+    src=r.headers.get("X-Source")||"";
     if(!r.ok)throw new Error(t.trim()||("The local server answered HTTP "+r.status));
     return t;
   }
-  try{await api("/api/ping")}catch(e){
+  try{await api("/api/ping")
+    const pend=[...LOG];let sending=false;logSink=l=>pend.push(l);
+    setInterval(async()=>{if(sending||!pend.length)return;sending=true;const batch=pend.splice(0);
+      try{await fetch("/api/log",{method:"POST",body:batch.join("\n")})}catch(e){pend.unshift(...batch)}finally{sending=false}},3000);
+    log("app start");
+  }catch(e){
     $("lapp").style.display="none";
     const demo=/github\.io$/.test(location.hostname);
     say(demo?"Demo with one sample session (2026 Abu Dhabi FP2). To load any session from OpenF1,":"Showing a sample session. Run f1_lap_explorer.py to load sessions from OpenF1.");
     if(demo){const a=document.createElement("a");a.href="https://github.com/tonydwoodhouse/f1-lap-explorer";a.textContent="download it from GitHub";a.style.color="var(--acc)";lstat.append(" ",a,".")}
     return;
   }
+  const WIN=30*60e3,hm=t=>new Date(t).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"});
+  const windows=()=>sessList.map(s=>({s,a:Date.parse(s.start)-WIN,b:Date.parse(s.end)+WIN})).filter(w=>isFinite(w.a)&&isFinite(w.b));
+  const liveNow=()=>{const n=Date.now();return windows().find(w=>n>=w.a&&n<=w.b)};
+  const nextWin=()=>{const n=Date.now();return windows().filter(w=>w.a>n).sort((x,y)=>x.a-y.a)[0]};
+  function tickWindow(){
+    const el=$("lwin"),live=liveNow(),nx=nextWin(),n=Date.now();
+    let t="";
+    if(live)t=`OpenF1 is closed to free access until ${hm(live.b)} (30 minutes after ${live.s.session} ends). Sessions you've loaded before still work.`;
+    else if(nx&&nx.a-n<90*60e3)t=`OpenF1 closes to free access at ${hm(nx.a)} (30 minutes before ${nx.s.session}) until ${hm(nx.b)}. Load the sessions you'll want before then.`;
+    el.textContent=t;el.hidden=!t;
+    if(timer)autoB.textContent=live?`Auto-refresh paused until ${hm(live.b)}`:"Auto-refresh every minute";
+  }
+  setInterval(()=>{if(sessList.length)tickWindow()},30e3);
+
   async function listSessions(){
     const list=JSON.parse(await api("/api/sessions?year="+new Date().getFullYear()));
     const keep=sel.value;sel.innerHTML="";
@@ -421,7 +531,7 @@ const say=(t,err)=>{lstat.textContent=t;lstat.classList.toggle("err",!!err)};
       }
       const o=document.createElement("option");o.value=String(s.key);o.textContent=String(s.session||s.label)+(Date.parse(s.start)>Date.now()?" (not started)":"");groups.get(mk).append(o);
     });
-    listed=true;
+    listed=true;sessList=list;tickWindow();
     let want=null;try{want=localStorage.getItem("lapx-sess")}catch(e){}
     const ended=list.find(s=>Date.parse(s.end)<Date.now());
     sel.value=[keep,want,ended&&String(ended.key)].find(v=>v&&[...sel.options].some(o=>o.value===v))||(sel.options[0]?.value??"");
@@ -430,9 +540,10 @@ const say=(t,err)=>{lstat.textContent=t;lstat.classList.toggle("err",!!err)};
     if(busy)return;busy=true;$("refresh").disabled=true;
     try{
       if(!listed){say("Finding sessions…");await listSessions()}
+      if(combo){await fetchCombined();return}
       const key=sel.value;if(!key){say("No sessions found.",true);return}
-      say("Fetching laps from OpenF1…");
-      const out=await api("/api/laps?session="+encodeURIComponent(key));
+      say("Loading laps…");
+      const out=await getSessionText(key);
       const first=out.split("\n")[0]||"",name=first.startsWith("#")?first.slice(1).split("|")[0].trim():"Session";
       const {recs}=parseCsv(out);
       if(!recs.length){say("No lap times published for this session yet. Free OpenF1 data usually appears about half an hour after a session ends.");return}
@@ -443,15 +554,65 @@ const say=(t,err)=>{lstat.textContent=t;lstat.classList.toggle("err",!!err)};
         [lo,hi]=band;$("lo").value=lo;$("hi").value=hi;upd();
       }
       $("sess").textContent=name+": "+recs.length+" laps, "+S.ds.length+" drivers. Data from OpenF1.";
-      say((note?"Saved copy · ":"Updated "+new Date().toLocaleTimeString([], {hour:"2-digit",minute:"2-digit",second:"2-digit"})+" · ")+recs.length+" laps"+(note?". "+note:""));
-    }catch(e){say(String(e.message||e),true)}
+      say((note||src==="saved"||src==="memory"?"Saved copy · ":"Updated "+new Date().toLocaleTimeString([], {hour:"2-digit",minute:"2-digit",second:"2-digit"})+" · ")+recs.length+" laps"+(note?". "+note:""));
+    }catch(e){const lv=liveNow();say(lv?`Not loaded: OpenF1 is closed to free access until ${hm(lv.b)}.`:String(e.message||e),true)}
     finally{busy=false;$("refresh").disabled=false}
   }
+  let combo=false;const comboSel={};const mem=new Map();
+  async function getSessionText(key){
+    key=String(key);const s=sessList.find(x=>String(x.key)===key);
+    const final=s&&Date.parse(s.end)+3*3600e3<Date.now(),hit=mem.get(key);
+    if(hit&&(final||Date.now()-hit.t<55e3)){src="memory";note="";log("laps",key,"from memory");return hit.text}
+    const t0=Date.now(),text=await fetchText(key);mem.set(key,{text,t:Date.now()});
+    log("laps",key,"from",src||"?","in",(Date.now()-t0)+"ms",note?"note: "+note:"");return text;
+  }
+  const fetchText=key=>api("/api/laps?session="+encodeURIComponent(key));
+  const evSessions=()=>{const s=sessList.find(x=>String(x.key)===sel.value);if(!s)return[];const mk=String(s.meeting_key??s.meeting);
+    return sessList.filter(x=>String(x.meeting_key??x.meeting)===mk&&Date.parse(x.start)<Date.now()).sort((a,b)=>Date.parse(a.start)-Date.parse(b.start))};
+  const defW=n=>/^practice 2$/i.test(n)||/^sprint$/i.test(n)?2:1;
+  function drawCombo(){
+    const el=$("combo");el.hidden=!combo;if(!combo)return;el.innerHTML="";
+    const t=document.createElement("b");t.textContent="Combine";t.style.color="var(--ink)";el.append(t);
+    const list=evSessions();
+    if(!list.length){const e=document.createElement("span");e.textContent="Pick a session of the event you want to combine.";el.append(e);return}
+    list.forEach(s=>{
+      const k=String(s.key);if(!comboSel[k])comboSel[k]={on:/practice|sprint/i.test(s.session),w:defW(s.session)};const st=comboSel[k];
+      const lab=document.createElement("label");lab.className="cw";
+      const cb=document.createElement("input");cb.type="checkbox";cb.checked=st.on;cb.onchange=()=>{st.on=cb.checked;fetchSession()};
+      const nm=document.createElement("span");nm.textContent=shortName(s.session);
+      const r=document.createElement("input");r.type="range";r.min="0";r.max="3";r.step="0.5";r.value=String(st.w);r.setAttribute("aria-label","Weight for "+s.session);
+      const v=document.createElement("span");v.style.minWidth="2.2em";v.style.color="var(--muted)";v.textContent="×"+st.w;
+      r.oninput=()=>{st.w=+r.value;v.textContent="×"+st.w;if(S&&S.ckeys){const i=S.ckeys.indexOf(k);if(i>=0){S.meta[i].weight=st.w;upd()}}};
+      lab.append(cb,nm,r,v);el.append(lab);
+    });
+  }
+  async function fetchCombined(){
+    drawCombo();
+    const ss=evSessions().filter(s=>comboSel[String(s.key)]&&comboSel[String(s.key)].on);
+    if(!ss.length){say("Tick at least one session to combine.",true);return}
+    const recs=[],meta=[],keys=[],skipped=[],srcs=[];let saved=false;
+    for(const s of ss){
+      say(`Loading ${shortName(s.session)}…`);let out;
+      try{out=await getSessionText(String(s.key))}catch(e){log("combine: couldn't load",String(s.key),String(e&&e.message||e));skipped.push(shortName(s.session));continue}
+      if(note)saved=true;srcs.push(src);
+      const r=parseCsv(out).recs;if(!r.length){skipped.push(shortName(s.session));continue}
+      const i=meta.length;r.forEach(x=>{x.s=i;recs.push(x)});meta.push({name:s.session,weight:comboSel[String(s.key)].w});keys.push(String(s.key));
+    }
+    if(!recs.length){const lv=liveNow();say(lv?`Not loaded: OpenF1 is closed to free access until ${hm(lv.b)}.`:"None of the ticked sessions have lap times yet.",true);return}
+    const ckey="c:"+keys.join(","),same=S&&S.key===ckey;
+    load(recs,"",same,meta);S.key=ckey;S.ckeys=keys;
+    if(!same){[lo,hi]=[3,8];$("lo").value=lo;$("hi").value=hi;upd()}
+    const ev=ss[0].meeting||"Event";
+    $("sess").textContent=`${ev}: ${meta.map(m=>shortName(m.name)).join(" + ")} combined, ${recs.length} laps, ${S.ds.length} drivers. Data from OpenF1.`;
+    say(`Updated ${new Date().toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"})} · ${recs.length} laps from ${meta.length} session${meta.length===1?"":"s"}`+(srcs.includes("OpenF1")?` (${srcs.filter(x=>x==="OpenF1").length} from OpenF1)`:" (from saved copies)")+(skipped.length?` · couldn't load ${skipped.join(", ")}`:""));
+  }
+  $("combine").onclick=()=>{combo=!combo;const b=$("combine");b.classList.toggle("on",combo);b.setAttribute("aria-pressed",combo);drawCombo();fetchSession()};
   $("refresh").onclick=fetchSession;
   sel.onchange=()=>{try{localStorage.setItem("lapx-sess",sel.value)}catch(e){}fetchSession()};
   autoB.onclick=()=>{
     const v=!timer;autoB.classList.toggle("on",v);autoB.setAttribute("aria-pressed",v);autoB.textContent="Auto-refresh "+(v?"every minute":"off");
-    if(v){timer=setInterval(fetchSession,60000);fetchSession()}else{clearInterval(timer);timer=null}
+    if(v){timer=setInterval(()=>{if(!liveNow())fetchSession();else tickWindow()},60000);if(!liveNow())fetchSession()}else{clearInterval(timer);timer=null}
+    if(sessList.length)tickWindow();
   };
   fetchSession();
 })();

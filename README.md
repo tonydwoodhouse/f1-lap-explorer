@@ -33,6 +33,8 @@ On a Mac, if `python3` isn't found, install Apple's command line tools with `xco
 - **A lap-range filter in percent.** Two handles set which laps show, measured from each driver's own best lap. Presets: *Quali sims* (0–2%), *Long runs* (3–8%), *Both / race* (0–8%). The range sets itself when you pick a session: practice 3–8%, qualifying 0–2%, race 0–8%.
 - **Trend lines.** For each driver, the longest run of four or more laps on one tyre inside the range (one skipped lap allowed), with a straight-line fit through it.
 - **Top three rankings.** Fastest laps (with the percentage gap to P1), best race pace (long-run trend average) and least tyre wear (trend drop-off per lap).
+- **Combined sessions.** Click **Combine sessions** to merge a weekend's practice (and sprint) sessions. Each driver is ranked within each session by their long-run gap to that session's best, then the gaps are averaged with a weight per session (FP2 ×2 by default, or the Sprint on sprint weekends), so track evolution between sessions doesn't skew the result. The chart shows the sessions side by side.
+- **OpenF1's live window.** Free access closes from 30 minutes before a session to 30 minutes after it. The app warns you before it closes, says when it reopens, and pauses auto-refresh in between.
 - **Filters.** By tyre, by team group (top four, midfield, back) or by driver. All three rankings follow them.
 - **A long-run table** with each driver's stint, average and drop-off.
 - **Fuel correction.** Cars get lighter as they burn fuel, which hides tyre wear. Add a correction in seconds per lap to add it back.

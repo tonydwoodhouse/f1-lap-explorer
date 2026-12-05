@@ -28,6 +28,7 @@ COMP = {"SOFT": "S", "MEDIUM": "M", "HARD": "H", "INTERMEDIATE": "I", "WET": "W"
 HERE = Path(__file__).resolve().parent
 PAGE = HERE / "index.html"
 CACHE = HERE / "cache"  # every download is saved here; see disk_read / disk_write
+LOGS = HERE / "logs"  # the page posts its activity log here, for diagnosing problems
 LIVE_BLOCK = ("OpenF1 blocks free access while a session is live. "
               "Sessions you've loaded before still work; try again after the session ends.")
 
@@ -151,16 +152,16 @@ def saved_session(key):
 def laps_csv(key):
     saved, final = saved_session(key)
     if final:
-        return saved, ""
+        return saved, "", "saved"
     try:
         text = fetch_laps(key)
     except UserError as e:
         if saved is None:
             raise
-        return saved, f"{e} Showing the saved copy of this session."
+        return saved, f"{e} Showing the saved copy of this session.", "saved"
     if text.count("\n") > 1:
         disk_write(f"laps-{key}.csv", text)
-    return text, ""
+    return text, "", "OpenF1"
 
 
 def fetch_laps(key):
@@ -196,9 +197,11 @@ def fetch_laps(key):
 
 
 class Handler(BaseHTTPRequestHandler):
-    def send(self, code, body, ctype="text/plain; charset=utf-8", note=""):
+    def send(self, code, body, ctype="text/plain; charset=utf-8", note="", source=""):
         data = body.encode("utf-8")
         self.send_response(code)
+        if source:
+            self.send_header("X-Source", source)
         if note:
             self.send_header("X-Note", urllib.parse.quote(note))
         self.send_header("Content-Type", ctype)
@@ -223,14 +226,30 @@ class Handler(BaseHTTPRequestHandler):
                 key = q.get("session", [""])[0]
                 if not key.isdigit():
                     raise UserError("Pick a session first.")
-                text, note = laps_csv(int(key))
-                self.send(200, text, "text/csv; charset=utf-8", note)
+                text, note, source = laps_csv(int(key))
+                self.send(200, text, "text/csv; charset=utf-8", note, source)
             else:
                 self.send(404, "Not found")
         except UserError as e:
             self.send(502, str(e))
         except Exception as e:  # noqa: BLE001
             self.send(500, f"Something went wrong: {e}")
+
+    def do_POST(self):  # noqa: N802
+        if urllib.parse.urlparse(self.path).path != "/api/log":
+            return self.send(404, "Not found")
+        try:
+            n = min(int(self.headers.get("Content-Length") or 0), 200_000)
+            text = self.rfile.read(n).decode("utf-8", "replace")
+            LOGS.mkdir(parents=True, exist_ok=True)
+            f = LOGS / "app.log"
+            if f.exists() and f.stat().st_size > 2_000_000:
+                f.replace(LOGS / "app.log.1")
+            with f.open("a", encoding="utf-8") as fh:
+                fh.write(text.rstrip("\n") + "\n")
+            self.send(200, "ok")
+        except OSError as e:
+            self.send(500, f"Couldn't write the log: {e}")
 
     def log_message(self, fmt, *args):  # keep the terminal quiet
         pass

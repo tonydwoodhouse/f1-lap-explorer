@@ -109,7 +109,7 @@ button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
     <span class="seg"><button id="yT" class="on">Lap time</button><button id="yP">% off best</button></span>
   </div>
   <div class="ctl">
-    <button id="tr" class="on" aria-pressed="true">Trend lines on</button><button id="dots" class="on" aria-pressed="true">Dots on</button><button id="lines" class="on" aria-pressed="true">Lap lines on</button>
+    <button id="tr" class="on" aria-pressed="true">Trend lines on</button><button id="dots" class="on" aria-pressed="true">Dots on</button><button id="lines" class="on" aria-pressed="true">Lap lines on</button><button id="restore" hidden>Restore removed laps</button>
     <label for="fuel">Fuel correction</label><input id="fuel" class="num" type="number" min="0" max="0.2" step="0.01" value="0"><span>s per lap</span>
   </div>
   <div class="ctl">
@@ -123,7 +123,7 @@ button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
     <span><span class="dot" style="background:#ec4647"></span>Soft</span>
     <span><span class="dot" style="background:#f2c200"></span>Medium</span>
     <span><span class="dot" style="background:#fff"></span>Hard</span>
-    <span>Dashed = team's second driver. Thick faded line = trend through that driver's long run. % is from each driver's own best lap.</span>
+    <span>Click a lap to remove it as an outlier; click its cross to bring it back. Dashed = team's second driver. Thick faded line = trend through that driver's long run. % is from each driver's own best lap.</span>
   </div>
   <div class="fig"><canvas id="c" role="img" aria-label="Lap time by lap number for each driver, with long-run trend lines"></canvas></div>
 </section>
@@ -234,8 +234,9 @@ function build(recs){
 }
 
 let S,ch=null,on=[],lo=3,hi=8,yMode="t",trend=true,fuel=0,dots=true,lines=true;
+const excl=new Set();const xk=(j,k)=>S.ds[j]+"|"+S.laps[k];
 const tyres=new Set(["S","M","H","I","W","U"]);
-const vis=(j,k)=>{const p=S.pct[j][k];return p!==null&&p>=lo-1e-9&&p<=hi+1e-9&&tyres.has(S.cmp[j][k])};
+const vis=(j,k)=>{const p=S.pct[j][k];return p!==null&&p>=lo-1e-9&&p<=hi+1e-9&&tyres.has(S.cmp[j][k])&&!excl.has(xk(j,k))};
 const markGroup=g=>document.querySelectorAll("#groups button").forEach(b=>b.classList.toggle("on",b.dataset.g===g));
 function stint(j){
   const groups=[];let g=null;
@@ -264,12 +265,19 @@ function mkChart(){
     const [c,second]=S.col[j];
     sets.push({label:d,data:[],borderColor:c,borderWidth:2,borderDash:second?[6,4]:[],tension:0,spanGaps:false,
       pointBackgroundColor:c,pointBorderColor:S.cmp[j].map(x=>CC[x]||"#888"),pointBorderWidth:3,pointRadius:6,pointHoverRadius:8,pointHoverBorderWidth:3});
-    sets.push({label:d+" trend",isTrend:true,data:[],borderColor:c+"80",borderWidth:7,borderCapStyle:"round",pointRadius:0,pointHoverRadius:0,spanGaps:true,tension:0});
+    sets.push({label:d+" trend",isTrend:true,data:[],borderColor:c+(second?"4d":"80"),borderWidth:7,borderCapStyle:"round",pointRadius:0,pointHoverRadius:0,spanGaps:true,tension:0});
+    sets.push({label:d+" removed",isExcl:true,data:[],showLine:false,pointStyle:"crossRot",pointRadius:7,pointHoverRadius:9,borderColor:c,pointBorderWidth:2.5,backgroundColor:c});
   });
   ch=new Chart($("c"),{type:"line",data:{labels:S.laps,datasets:sets},
     options:{responsive:true,maintainAspectRatio:false,animation:false,interaction:{mode:"nearest",intersect:false},
+      onClick:(e)=>{
+        const hit=ch.getElementsAtEventForMode(e,"nearest",{intersect:true},false).find(h=>!ch.data.datasets[h.datasetIndex].isTrend);
+        if(!hit)return;const j=Math.floor(hit.datasetIndex/3),key=xk(j,hit.index);
+        if(excl.has(key))excl.delete(key);else excl.add(key);upd();
+      },
+      onHover:(e,els)=>{e.native.target.style.cursor=els.some(h=>!ch.data.datasets[h.datasetIndex].isTrend)?"pointer":"default"},
       plugins:{legend:{display:false},tooltip:{filter:i=>!i.dataset.isTrend,callbacks:{title:i=>"Lap "+i[0].label,
-        label:i=>{const j=i.datasetIndex/2,k=i.dataIndex;return S.ds[j]+"  "+fmt(S.raw[j][k])+"  +"+S.pct[j][k].toFixed(2)+"%  "+(CN[S.cmp[j][k]]||"")}}}},
+        label:i=>{const j=Math.floor(i.datasetIndex/3),k=i.dataIndex;return S.ds[j]+"  "+fmt(S.raw[j][k])+"  +"+S.pct[j][k].toFixed(2)+"%  "+(CN[S.cmp[j][k]]||"")+(i.dataset.isExcl?"  (removed: click to restore)":"")}}}},
       scales:{x:{title:{display:true,text:"Lap",color:m},grid:{display:false},ticks:{color:m}},
         y:{grid:{color:g},ticks:{color:m,callback:v=>yMode==="t"?(Math.floor(v/60)+":"+(v-Math.floor(v/60)*60).toFixed(1).padStart(4,"0")):"+"+v.toFixed(1)+"%"},title:{display:true,text:"Lap time",color:m}}}}});
   const cw=$("chips");cw.innerHTML="";
@@ -284,12 +292,14 @@ function mkChart(){
 function upd(){
   const st=S.ds.map((d,j)=>stint(j));
   S.ds.forEach((d,j)=>{
-    const main=ch.data.datasets[2*j],tr=ch.data.datasets[2*j+1];
+    const main=ch.data.datasets[3*j],tr=ch.data.datasets[3*j+1],ex=ch.data.datasets[3*j+2];
     main.showLine=lines;main.pointRadius=dots?6:0;main.pointHoverRadius=dots?8:5;
     main.data=S.raw[j].map((v,k)=>vis(j,k)?(yMode==="t"?v:S.pct[j][k]):null);main.hidden=!on[j];
+    ex.data=S.raw[j].map((v,k)=>v!==null&&on[j]&&excl.has(xk(j,k))?(yMode==="t"?v:S.pct[j][k]):null);ex.hidden=!on[j];
     tr.data=S.laps.map(()=>null);const s=st[j];
     if(s&&trend&&on[j]){const cv=v=>yMode==="t"?v:(v/S.pb[j]-1)*100;tr.data[s.k[0]]=cv(s.a+s.b*s.x0);tr.data[s.k[s.k.length-1]]=cv(s.a+s.b*s.x1);tr.hidden=false}else tr.hidden=true;
   });
+  $("restore").hidden=!excl.size;$("restore").textContent="Restore "+excl.size+" removed lap"+(excl.size===1?"":"s");
   ch.options.scales.y.title.text=yMode==="t"?"Lap time":"% off personal best";
   ch.update();
   let shown=0,total=0;S.ds.forEach((d,j)=>{if(!on[j])return;S.raw[j].forEach((v,k)=>{if(v===null)return;total++;if(vis(j,k))shown++})});
@@ -327,7 +337,7 @@ function kpis(st){
 
 function load(recs,name,keep){
   const off=keep&&S?new Set(S.ds.filter((d,j)=>!on[j])):null;
-  S=build(recs);on=S.ds.map(d=>!(off&&off.has(d)));if(!keep)markGroup("all");$("sess").textContent=name;mkChart()}
+  if(!keep)excl.clear();S=build(recs);on=S.ds.map(d=>!(off&&off.has(d)));if(!keep)markGroup("all");$("sess").textContent=name;mkChart()}
 
 const loI=$("lo"),hiI=$("hi");
 loI.oninput=()=>{lo=Math.min(+loI.value,hi-0.1);loI.value=lo;loI.style.zIndex=3;hiI.style.zIndex=2;upd()};
@@ -338,6 +348,7 @@ $("yP").onclick=()=>{yMode="p";$("yP").classList.add("on");$("yT").classList.rem
 $("tr").onclick=()=>{trend=!trend;const b=$("tr");b.classList.toggle("on",trend);b.setAttribute("aria-pressed",trend);b.textContent="Trend lines "+(trend?"on":"off");upd()};
 $("dots").onclick=()=>{dots=!dots;const b=$("dots");b.classList.toggle("on",dots);b.setAttribute("aria-pressed",dots);b.textContent="Dots "+(dots?"on":"off");upd()};
 $("lines").onclick=()=>{lines=!lines;const b=$("lines");b.classList.toggle("on",lines);b.setAttribute("aria-pressed",lines);b.textContent="Lap lines "+(lines?"on":"off");upd()};
+$("restore").onclick=()=>{excl.clear();upd()};
 $("fuel").oninput=()=>{const v=+$("fuel").value;fuel=isFinite(v)&&v>=0&&v<=1?v:0;upd()};
 document.querySelectorAll("#groups button").forEach(b=>b.onclick=()=>{
   const g=b.dataset.g;
@@ -384,9 +395,10 @@ else load(sampleRecs(),SAMPLE_NAME);
 const sel=$("sessSel"),lstat=$("lstat"),autoB=$("auto");
 const say=(t,err)=>{lstat.textContent=t;lstat.classList.toggle("err",!!err)};
 (async()=>{
-  let busy=false,timer=null,listed=false;
+  let busy=false,timer=null,listed=false,note="";
   async function api(path){
     const r=await fetch(path,{cache:"no-store"});const t=await r.text();
+    try{note=decodeURIComponent(r.headers.get("X-Note")||"")}catch(e){note=""}
     if(!r.ok)throw new Error(t.trim()||("The local server answered HTTP "+r.status));
     return t;
   }
@@ -431,7 +443,7 @@ const say=(t,err)=>{lstat.textContent=t;lstat.classList.toggle("err",!!err)};
         [lo,hi]=band;$("lo").value=lo;$("hi").value=hi;upd();
       }
       $("sess").textContent=name+": "+recs.length+" laps, "+S.ds.length+" drivers. Data from OpenF1.";
-      say("Updated "+new Date().toLocaleTimeString([], {hour:"2-digit",minute:"2-digit",second:"2-digit"})+" · "+recs.length+" laps");
+      say((note?"Saved copy · ":"Updated "+new Date().toLocaleTimeString([], {hour:"2-digit",minute:"2-digit",second:"2-digit"})+" · ")+recs.length+" laps"+(note?". "+note:""));
     }catch(e){say(String(e.message||e),true)}
     finally{busy=false;$("refresh").disabled=false}
   }

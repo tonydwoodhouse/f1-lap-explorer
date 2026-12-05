@@ -43,7 +43,9 @@ Race pace compares averages from runs on different tyres and fuel loads, so chec
 
 ## Data
 
-Session data comes from [OpenF1](https://openf1.org), a free, community-run API. Its free tier publishes a session's data after the session ends (usually within about half an hour); data during a live session needs a paid OpenF1 account. The app spaces out its requests and retries when OpenF1 asks it to slow down, and it caches finished sessions while it runs.
+Session data comes from [OpenF1](https://openf1.org), a free, community-run API. Its free tier publishes a session's data after the session ends (usually within about half an hour); data during a live session needs a paid OpenF1 account. The app spaces out its requests and retries when OpenF1 asks it to slow down.
+
+OpenF1 refuses free requests while any session is live, so the app saves every session it downloads in a `cache` folder beside the script. Finished sessions load from there without asking OpenF1 again, and anything you've loaded before stays available during a live session or offline.
 
 When the local server isn't running (on the [live demo](https://tonydwoodhouse.github.io/f1-lap-explorer/), or if you open `index.html` directly), the page shows a built-in sample: 2026 Abu Dhabi Grand Prix, Practice 2. Everything else works on the sample, including pasting your own CSV.
 

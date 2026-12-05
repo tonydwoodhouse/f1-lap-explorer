@@ -27,6 +27,9 @@ API = "https://api.openf1.org/v1/"
 COMP = {"SOFT": "S", "MEDIUM": "M", "HARD": "H", "INTERMEDIATE": "I", "WET": "W"}
 HERE = Path(__file__).resolve().parent
 PAGE = HERE / "index.html"
+CACHE = HERE / "cache"  # every download is saved here; see disk_read / disk_write
+LIVE_BLOCK = ("OpenF1 blocks free access while a session is live. "
+              "Sessions you've loaded before still work; try again after the session ends.")
 
 _lock = threading.Lock()
 _last = [0.0]
@@ -62,7 +65,7 @@ def get(endpoint, **query):
                 if e.code == 429:
                     raise UserError("OpenF1 is limiting how often we can ask (HTTP 429). Wait a minute and refresh.")
                 if e.code in (401, 403):
-                    raise UserError(f"OpenF1 refused access (HTTP {e.code}). Data for a session still running needs a paid OpenF1 account.")
+                    raise UserError(LIVE_BLOCK)
                 raise UserError(f"OpenF1 returned HTTP {e.code}.")
             except urllib.error.URLError as e:
                 raise UserError(f"Couldn't reach OpenF1: {e.reason}")
@@ -81,6 +84,23 @@ def cached(key, seconds, fn):
     return value
 
 
+def disk_read(name):
+    try:
+        return (CACHE / name).read_text(encoding="utf-8")
+    except OSError:
+        return None
+
+
+def disk_write(name, text):
+    try:
+        CACHE.mkdir(parents=True, exist_ok=True)
+        tmp = CACHE / (name + ".tmp")
+        tmp.write_text(text, encoding="utf-8")
+        tmp.replace(CACHE / name)
+    except OSError:
+        pass  # saving is a convenience; never fail a request over it
+
+
 def event_name(m, s):
     return (m or {}).get("meeting_name") or s.get("location") or s.get("country_name") or "Event"
 
@@ -89,11 +109,11 @@ def label(s, m=None):
     return f"{s.get('year')} {event_name(m, s)} · {s.get('session_name')}"
 
 
-def ended_long_ago(s, hours=3):
+def ended_long_ago(end_iso, hours=3):
     try:
-        end = datetime.fromisoformat(s["date_end"])
+        end = datetime.fromisoformat(end_iso)
         return (datetime.now(timezone.utc) - end).total_seconds() > hours * 3600
-    except (KeyError, ValueError, TypeError):
+    except (ValueError, TypeError):
         return False
 
 
@@ -107,10 +127,43 @@ def sessions_json(year):
                             "meeting": event_name(meetings.get(s.get("meeting_key")), s),
                             "label": label(s, meetings.get(s.get("meeting_key"))),
                             "start": s["date_start"], "end": s["date_end"]} for s in sessions])
-    return cached(("sessions", year), 600, build)
+    name = f"sessions-{year}.json"
+    try:
+        text = cached(("sessions", year), 600, build)
+    except UserError as e:
+        saved = disk_read(name)
+        if saved is None:
+            raise
+        return saved, f"{e} Showing the saved session list."
+    disk_write(name, text)
+    return text, ""
+
+
+def saved_session(key):
+    """The saved CSV for a session, and whether it is final (saved well after the session ended)."""
+    text = disk_read(f"laps-{key}.csv")
+    if not text:
+        return None, False
+    head = text.split("\n", 1)[0].lstrip("# ").split("|")
+    return text, len(head) >= 3 and ended_long_ago(head[2])
 
 
 def laps_csv(key):
+    saved, final = saved_session(key)
+    if final:
+        return saved, ""
+    try:
+        text = fetch_laps(key)
+    except UserError as e:
+        if saved is None:
+            raise
+        return saved, f"{e} Showing the saved copy of this session."
+    if text.count("\n") > 1:
+        disk_write(f"laps-{key}.csv", text)
+    return text, ""
+
+
+def fetch_laps(key):
     found = cached(("session", key), 3600, lambda: get("sessions", session_key=key))
     if not found:
         raise UserError(f"No session found for key {key}.")
@@ -130,7 +183,7 @@ def laps_csv(key):
                     return COMP.get((st.get("compound") or "").upper(), "U")
             return "U"
 
-        out = [f"# {label(s, m[0] if m else None)}|{k}", "lap,driver,compound,time"]
+        out = [f"# {label(s, m[0] if m else None)}|{k}|{s.get('date_end', '')}", "lap,driver,compound,time"]
         for lap in sorted(laps, key=lambda x: (x.get("lap_number") or 0, x.get("driver_number") or 0)):
             t = lap.get("lap_duration")
             if not t or not lap.get("lap_number"):
@@ -139,14 +192,15 @@ def laps_csv(key):
             out.append(f"{lap['lap_number']},{drivers.get(num, num)},{compound(num, lap['lap_number'])},{t:.3f}")
         return "\n".join(out)
 
-    # A session that finished hours ago won't change: keep it for the whole run.
-    return cached(("laps", k), 10 ** 9 if ended_long_ago(s) else 50, build)
+    return cached(("laps", k), 50, build)
 
 
 class Handler(BaseHTTPRequestHandler):
-    def send(self, code, body, ctype="text/plain; charset=utf-8"):
+    def send(self, code, body, ctype="text/plain; charset=utf-8", note=""):
         data = body.encode("utf-8")
         self.send_response(code)
+        if note:
+            self.send_header("X-Note", urllib.parse.quote(note))
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
@@ -163,12 +217,14 @@ class Handler(BaseHTTPRequestHandler):
                 self.send(200, "ok")
             elif url.path == "/api/sessions":
                 year = int(q.get("year", [datetime.now().year])[0])
-                self.send(200, sessions_json(year), "application/json")
+                text, note = sessions_json(year)
+                self.send(200, text, "application/json", note)
             elif url.path == "/api/laps":
                 key = q.get("session", [""])[0]
                 if not key.isdigit():
                     raise UserError("Pick a session first.")
-                self.send(200, laps_csv(int(key)), "text/csv; charset=utf-8")
+                text, note = laps_csv(int(key))
+                self.send(200, text, "text/csv; charset=utf-8", note)
             else:
                 self.send(404, "Not found")
         except UserError as e:
